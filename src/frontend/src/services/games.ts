@@ -13,7 +13,6 @@ import type {
   GameLink,
   GameOwnership,
   GameRelationshipType,
-  SetAsideReason,
 } from "../types/game";
 
 // The exact shape FastAPI sends, snake_case, matching the Python model
@@ -63,8 +62,6 @@ export interface BackendGame {
   folder_location: string;
   last_played_at: number | null;
   stale_since: number | null;
-  set_aside_at?: number | null;
-  set_aside_reason?: SetAsideReason | null;
   profiles_enabled: boolean;
   page_settings?: PageOverrides | null;
   collections: string[];
@@ -146,8 +143,6 @@ export function mapBackendGame(raw: BackendGame): Game {
     resumeNote: raw.resume_note,
     lastPlayedAt: unixSecondsToIso(raw.last_played_at),
     staleSince: unixSecondsToIso(raw.stale_since),
-    setAsideAt: unixSecondsToIso(raw.set_aside_at ?? null),
-    setAsideReason: raw.set_aside_reason ?? null,
     profilesEnabled: raw.profiles_enabled,
     pageSettings: raw.page_settings ?? null,
     completionDate: unixSecondsToDateInput(raw.completion_date),
@@ -1914,6 +1909,14 @@ export async function setStatus(
 // PATCHes `collections` alone rather than the whole game through updateGame,
 // so adding/removing a collection can't overwrite an edit made elsewhere in
 // the meantime.
+// replaces a game's whole collection list (moving it between tabs)
+export async function setGameCollections(
+  gameId: string,
+  collections: string[],
+): Promise<Game> {
+  return patchCollections(gameId, collections);
+}
+
 async function patchCollections(
   gameId: string,
   collections: string[],

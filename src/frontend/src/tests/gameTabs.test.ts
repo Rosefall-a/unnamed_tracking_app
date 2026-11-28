@@ -3,6 +3,7 @@ import { mockGames } from "../data/mockGames";
 import type { Game } from "../types/game";
 import { matchesCustomTab } from "../state/gameTabs";
 import { rowsToConditions } from "../utils/smartRuleFields";
+import { collectionsAfterMove } from "../utils/tabMove";
 import {
   describeCondition,
   renameCollectionInRules,
@@ -160,5 +161,48 @@ describe("renaming a collection", () => {
       { field: "collection", value: "Keep", not: true },
       { field: "tag", value: "Online Games" },
     ]);
+  });
+});
+
+describe("tabs you move games into", () => {
+  const online = {
+    id: "o",
+    name: "Online",
+    holds: "Online",
+    rules: [],
+    match: "all" as const,
+    hideElsewhere: true,
+  };
+  it("holds only the games moved into it", () => {
+    expect(matchesCustomTab(game({ collections: ["online"] }), online)).toBe(
+      true,
+    );
+    expect(matchesCustomTab(game({ collections: ["Favs"] }), online)).toBe(
+      false,
+    );
+  });
+  it("narrows its games by status", () => {
+    const playing = { ...online, statuses: ["playing" as const] };
+    expect(
+      matchesCustomTab(
+        game({ collections: ["Online"], status: "backlog" }),
+        playing,
+      ),
+    ).toBe(false);
+  });
+  it("moving takes a game out of its old tab and keeps other collections", () => {
+    const books = { holds: "Books" };
+    expect(
+      collectionsAfterMove({ collections: ["Online", "Favs"] }, books, [
+        online,
+        books,
+      ]),
+    ).toEqual(["Favs", "Books"]);
+    expect(
+      collectionsAfterMove({ collections: ["online", "Favs"] }, null, [
+        online,
+        books,
+      ]),
+    ).toEqual(["Favs"]);
   });
 });
