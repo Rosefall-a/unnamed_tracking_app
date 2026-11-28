@@ -2,11 +2,15 @@
 import { reactive, ref } from "vue";
 import { bulkUpdateGames } from "../services/gameBulk";
 import type { BulkEditFields } from "../services/gameBulk";
-import type { GameStatus } from "../types/game";
+import type { Game, GameStatus } from "../types/game";
 import { PRIORITY_OPTIONS } from "../utils/priority";
+import { holdingTabs } from "../state/gameTabs";
+import { moveGamesToTab } from "../utils/tabMove";
 
 const props = defineProps<{
   gameIds: string[];
+  // the selected games themselves, for moving them between your tabs
+  games: Game[];
 }>();
 
 const emit = defineEmits<{
@@ -38,6 +42,7 @@ const apply = reactive({
   priority: false,
   tags: false,
   features: false,
+  tab: false,
 });
 
 const statusValue = ref<GameStatus>("backlog");
@@ -50,6 +55,8 @@ const platformValue = ref("");
 const priorityValue = ref("");
 const tagsValue = ref("");
 const featuresValue = ref("");
+// one of your tabs' ids, or "" to take them out of every tab
+const tabValue = ref(holdingTabs.value[0]?.id ?? "");
 
 const saving = ref(false);
 const error = ref<string | null>(null);
@@ -84,7 +91,18 @@ async function submit() {
         .map((t) => t.trim())
         .filter(Boolean);
 
-    const count = await bulkUpdateGames(props.gameIds, fields);
+    let count = 0;
+    if (Object.keys(fields).length)
+      count = await bulkUpdateGames(props.gameIds, fields);
+    if (apply.tab) {
+      const tab = holdingTabs.value.find((t) => t.id === tabValue.value);
+      const { moved, failed } = await moveGamesToTab(props.games, tab ?? null);
+      if (failed)
+        throw new Error(
+          `${failed} of ${props.games.length} games could not be moved to the tab. Try again.`,
+        );
+      count = Math.max(count, moved.length);
+    }
     emit("saved", count);
   } catch (err) {
     error.value =
@@ -128,6 +146,24 @@ async function submit() {
               aria-label="New status"
             >
               <option v-for="s in statuses" :key="s" :value="s">{{ s }}</option>
+            </select>
+          </div>
+
+          <div class="field-row">
+            <label class="field-check">
+              <input v-model="apply.tab" type="checkbox" />
+              <span>Tab</span>
+            </label>
+            <select
+              v-model="tabValue"
+              class="field-input"
+              :disabled="!apply.tab"
+              aria-label="Move to tab"
+            >
+              <option v-for="t in holdingTabs" :key="t.id" :value="t.id">
+                Move to {{ t.name }}
+              </option>
+              <option value="">Take out of my tabs</option>
             </select>
           </div>
 

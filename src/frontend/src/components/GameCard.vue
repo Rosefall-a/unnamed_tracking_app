@@ -32,7 +32,7 @@ const emit = defineEmits<{
   // the game (its filters, counts and preview) can follow
   changed: [id: string, fields: { status?: GameStatus; favorite?: boolean }];
   // set it aside, or bring it back
-  organize: [game: Game];
+  "move-to-tab": [game: Game];
 }>();
 
 const router = useRouter();
@@ -386,11 +386,11 @@ function copyFolderPath() {
                 type="button"
                 class="menu-item"
                 @click="
-                  emit('organize', game);
+                  emit('move-to-tab', game);
                   closeMenu();
                 "
               >
-                {{ game.setAsideAt ? "Bring back…" : "Set aside…" }}
+                Move to tab…
               </button>
               <button type="button" class="menu-item disabled" disabled>
                 Refresh Metadata

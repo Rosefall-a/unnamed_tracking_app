@@ -10,6 +10,7 @@ import {
   allTabStatuses,
   allTabs,
   claimedByTab,
+  isHeldBy,
   matchesCustomTab,
   moveTab,
   placeTab,
@@ -27,7 +28,7 @@ import { rowsToConditions, STATUS_OPTIONS } from "../utils/smartRuleFields";
 import type { RuleRow } from "../utils/smartRuleFields";
 import { useConfirm } from "../state/dialog";
 import type { Game, GameStatus } from "../types/game";
-import { isSetAside } from "../utils/gameOrganize";
+import { saveCollectionEdit } from "../utils/collectionEdit";
 
 const props = defineProps<{
   tagOptions: string[];
@@ -36,7 +37,11 @@ const props = defineProps<{
   // every game in the library, for the live count while you edit
   games: Game[];
 }>();
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{
+  close: [];
+  // games changed on the server (a renamed tab renames its games' marker)
+  "games-changed": [];
+}>();
 const confirm = useConfirm();
 
 const EVERY: GameStatus[] = [...STATUS_OPTIONS];
@@ -75,8 +80,8 @@ function builtInStatuses(id: Pickable): GameStatus[] {
 }
 function describe(tab: CustomGameTab): string {
   const parts: string[] = [];
-  if (isMine(tab)) parts.push("Games you put in it");
-  else if (tab.rules.length)
+  if (tab.holds) parts.push("Games you move here");
+  if (tab.rules.length)
     parts.push(
       describeSmartCollection({
         id: tab.id,
@@ -93,8 +98,9 @@ function describe(tab: CustomGameTab): string {
 async function remove(tab: CustomGameTab) {
   const ok = await confirm({
     title: `Delete the "${tab.name}" tab?`,
-    message:
-      "Only the tab goes. Its games stay in your library, and a collection it used is kept.",
+    message: tab.holds
+      ? "Only the tab goes. Its games go back to All and the other tabs, and nothing about them is deleted."
+      : "Only the tab goes. Its games stay in your library.",
     confirmLabel: "Delete tab",
     danger: true,
   });
@@ -136,6 +142,8 @@ const match = ref<SmartMatch>("all");
 const hideElsewhere = ref(false);
 const error = ref<string | null>(null);
 const saving = ref(false);
+// statuses and rules on a tab you move games into are extras, folded away
+const moreOpen = ref(false);
 
 const editingBuiltIn = computed<Pickable | null>(() =>
   editing.value === "all" || editing.value === "library" ? editing.value : null,
@@ -150,14 +158,6 @@ const heading = computed(() => {
   return editingTab.value ? `Edit "${editingTab.value.name}"` : "";
 });
 
-// a tab of games you put there yourself is a rule "In collection <its name>"
-function isMine(tab: CustomGameTab): boolean {
-  return (
-    tab.rules.length === 1 &&
-    tab.rules[0].field === "collection" &&
-    tab.rules[0].value.toLowerCase() === tab.name.toLowerCase()
-  );
-}
 // a new tab of games you put there is usually a pile to keep out of the way;
 // a tab that matches is usually a view over games that belong elsewhere too
 function pickKind(next: Kind) {
@@ -174,6 +174,7 @@ function startNew() {
   match.value = "all";
   hideElsewhere.value = true;
   error.value = null;
+  moreOpen.value = false;
 }
 function startBuiltIn(id: Pickable) {
   editing.value = id;
@@ -187,11 +188,11 @@ function openRow(id: string, tab: CustomGameTab | null) {
 function startEdit(tab: CustomGameTab) {
   editing.value = tab;
   name.value = tab.name;
-  kind.value = isMine(tab) ? "mine" : "rules";
+  kind.value = tab.holds ? "mine" : "rules";
   // a status rule from before tabs had their own status buttons moves onto them
   let shown: GameStatus[] = tab.statuses ? [...tab.statuses] : [...EVERY];
   const rest: SmartCondition[] = [];
-  for (const r of isMine(tab) ? [] : tab.rules) {
+  for (const r of tab.rules) {
     if (
       r.field === "status" &&
       (tab.match === "all" || tab.rules.length === 1)
@@ -207,16 +208,16 @@ function startEdit(tab: CustomGameTab) {
   match.value = tab.match;
   hideElsewhere.value = tab.hideElsewhere;
   error.value = null;
+  moreOpen.value = !!tab.statuses || rest.length > 0;
 }
 
 // the tab being edited as it would be saved, or what is missing from it
 const draft = computed<CustomGameTab | string>(() => {
   const trimmed = name.value.trim();
   let rules: SmartCondition[] = [];
-  if (kind.value === "mine") {
-    if (!trimmed) return "Name the tab to see which games are in it.";
-    rules = [{ field: "collection", value: trimmed }];
-  } else if (rows.value.length) {
+  if (kind.value === "mine" && !trimmed)
+    return "Name the tab to see which games are in it.";
+  if (rows.value.length) {
     const found = rowsToConditions(rows.value);
     if (typeof found === "string") return found;
     rules = found;
@@ -224,6 +225,9 @@ const draft = computed<CustomGameTab | string>(() => {
   return {
     id: editingTab.value?.id ?? "draft",
     name: trimmed,
+    // a tab keeps its marker while you edit it; a new one is named after itself
+    holds:
+      kind.value === "mine" ? (editingTab.value?.holds ?? trimmed) : undefined,
     statuses:
       statuses.value.length === EVERY.length ? undefined : statuses.value,
     rules,
@@ -234,7 +238,7 @@ const draft = computed<CustomGameTab | string>(() => {
 
 // what the tab would hold right now, worked out the way the library does it
 const preview = computed<Game[] | string>(() => {
-  const visible = props.games.filter((g) => !isSetAside(g));
+  const visible = props.games;
   if (editingBuiltIn.value) {
     return visible.filter(
       (g) => !claimedByTab(g) && statuses.value.includes(g.status),
@@ -311,14 +315,37 @@ async function save() {
     error.value = tab;
     return;
   }
+  const before = editingTab.value;
+  // renaming a tab you move games into renames its marker on every game in it,
+  // so the games stay in the tab and the Collections page reads the same
+  let holds = tab.holds;
+  if (before?.holds && holds && tab.name !== before.name) {
+    saving.value = true;
+    try {
+      await saveCollectionEdit({
+        oldName: before.holds,
+        payload: { name: tab.name, description: null, smart: null },
+        members: props.games.filter((g) => isHeldBy(g, before)),
+      });
+      holds = tab.name;
+      emit("games-changed");
+    } catch (e) {
+      error.value =
+        e instanceof Error ? e.message : "Could not rename the tab's games.";
+      return;
+    } finally {
+      saving.value = false;
+    }
+  }
   const fields = {
     name: tab.name,
     statuses: tab.statuses,
+    holds,
     rules: tab.rules,
     match: tab.match,
     hideElsewhere: tab.hideElsewhere,
   };
-  if (editingTab.value) updateCustomTab(editingTab.value.id, fields);
+  if (before) updateCustomTab(before.id, fields);
   else addCustomTab(fields);
   editing.value = null;
 }
@@ -337,8 +364,8 @@ async function save() {
         <div class="head">
           <h3>Tabs</h3>
           <p class="lead">
-            Pick what each tab shows, make your own, and hide the ones you never
-            use. Drag a row (or a tab on the tab bar) to move it.
+            Make your own tabs, pick what each one shows, and hide the ones you
+            never use. Drag a row (or a tab on the tab bar) to move it.
           </p>
         </div>
         <ul class="tab-list">
@@ -443,11 +470,7 @@ async function save() {
               <b
                 >{{ t.label }}<em v-if="t.hidden" class="tag dim">Hidden</em></b
               >
-              <small>{{
-                t.id === "set aside"
-                  ? "Games you set aside"
-                  : `Your ${t.label.toLowerCase()} games`
-              }}</small>
+              <small>Your {{ t.label.toLowerCase() }} games</small>
             </span>
             <span class="row-actions">
               <button
@@ -566,8 +589,8 @@ async function save() {
       <template v-else>
         <h3>{{ heading }}</h3>
         <p v-if="editingBuiltIn === 'all'" class="lead">
-          Everything you have, apart from set-aside games and games a tab keeps
-          to itself. Turn off what you do not want in it.
+          Everything you have, apart from games one of your tabs keeps to
+          itself. Turn off what you do not want in it.
         </p>
         <p v-else-if="editingBuiltIn === 'library'" class="lead">
           The games you own and care about. Turn off what you do not want in it.
@@ -589,11 +612,8 @@ async function save() {
               :class="{ active: kind === 'mine' }"
               @click="pickKind('mine')"
             >
-              <strong>Games I put in it</strong>
-              <span
-                >Add games with Add to Collection; the tab uses a collection
-                with its name</span
-              >
+              <strong>Games I move here</strong>
+              <span>Use Move to tab on a game, or Select to move many</span>
             </button>
             <button
               type="button"
@@ -605,9 +625,52 @@ async function save() {
             </button>
           </div>
         </template>
-        <StatusShowPicker v-model="statuses" />
+        <label v-if="!editingBuiltIn" class="hide-row">
+          <input v-model="hideElsewhere" type="checkbox" />
+          <span>
+            <b>Only show these games here</b>
+            <small
+              >Keeps them out of All, Library, Backlog and your other tabs, so
+              they stop crowding them</small
+            >
+          </span>
+        </label>
+        <button
+          v-if="!editingBuiltIn && kind === 'mine'"
+          type="button"
+          class="more-toggle"
+          :aria-expanded="moreOpen"
+          @click="moreOpen = !moreOpen"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            width="12"
+            height="12"
+            aria-hidden="true"
+            :class="{ open: moreOpen }"
+          >
+            <path
+              d="M9 6l6 6-6 6"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+          Statuses and rules
+          <small>{{
+            statuses.length === EVERY.length && !rows.length
+              ? "optional"
+              : "in use"
+          }}</small>
+        </button>
+        <StatusShowPicker
+          v-if="editingBuiltIn || kind === 'rules' || moreOpen"
+          v-model="statuses"
+        />
         <SmartRulesEditor
-          v-if="!editingBuiltIn && kind === 'rules'"
+          v-if="!editingBuiltIn && (kind === 'rules' || moreOpen)"
           v-model:match="match"
           v-model:rows="rows"
           :tag-options="props.tagOptions"
@@ -622,7 +685,7 @@ async function save() {
           <template v-else-if="preview.length === 0">
             {{
               !editingBuiltIn && kind === "mine"
-                ? `No games in a "${name.trim()}" collection with these statuses yet.`
+                ? "Nothing in it yet. Open a game's menu and pick Move to tab, or Select several games and Move to tab."
                 : "No games would show here."
             }}
           </template>
@@ -641,16 +704,6 @@ async function save() {
             >
           </template>
         </div>
-        <label v-if="!editingBuiltIn" class="hide-row">
-          <input v-model="hideElsewhere" type="checkbox" />
-          <span>
-            <b>Only show these games here</b>
-            <small
-              >Keeps them out of All, Library, Backlog and your other tabs, so
-              they stop crowding them</small
-            >
-          </span>
-        </label>
         <p v-if="error" class="ui-error-box">{{ error }}</p>
         <div class="actions">
           <button
@@ -932,10 +985,37 @@ button.tab-text:hover b {
   color: var(--ui-heading);
   margin-right: 6px;
 }
+.more-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--ui-text-soft);
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+.more-toggle:hover {
+  color: var(--ui-heading);
+}
+.more-toggle svg {
+  transition: transform 0.15s ease;
+}
+.more-toggle svg.open {
+  transform: rotate(90deg);
+}
+.more-toggle small {
+  color: var(--ui-dim-2);
+  font-size: 0.74rem;
+}
 .hide-row {
   display: flex;
   align-items: flex-start;
   gap: 10px;
+  margin-bottom: 12px;
   padding: 10px 12px;
   border: 1px solid var(--ui-border);
   border-radius: 10px;

@@ -27,6 +27,7 @@ import {
   fetchAchievementsSummary,
   applyAchievementSummary,
   refreshGameMetadata,
+  setGameCollections,
 } from "../services/games";
 import { bulkDeleteGames } from "../services/gameBulk";
 import {
@@ -38,7 +39,7 @@ import {
 import { setLibraryNavOrder } from "../state/libraryNav";
 import { isCommandPaletteOpen } from "../state/commandPalette";
 import CollectionPickerModal from "../components/CollectionPickerModal.vue";
-import OrganizeDialog from "../components/OrganizeDialog.vue";
+import MoveToTabDialog from "../components/MoveToTabDialog.vue";
 import GameTabsDialog from "../components/GameTabsDialog.vue";
 import {
   allTabStatuses,
@@ -49,7 +50,6 @@ import {
   shownTabs,
 } from "../state/gameTabs";
 import { preferences } from "../state/preferences";
-import { isSetAside } from "../utils/gameOrganize";
 import GameTopBar from "../components/GameTopBar.vue";
 import SegmentedTabs from "../components/SegmentedTabs.vue";
 import type { SegmentOption } from "../components/SegmentedTabs.vue";
@@ -86,11 +86,9 @@ type SortBy = (typeof SORT_KEYS)[number];
 type AchievementsFilter =
   "all" | "has" | "none" | "in_progress" | "not_started" | "perfect";
 // "library" is the statuses chosen in Settings › Library (by default every game
-// you have, so everything but the wishlist); "set aside" holds the games kept
-// out of the way
+// you have, so everything but the wishlist)
 // a tab you made is "custom:<id>"; see state/gameTabs.ts
-type StatusTab =
-  GameStatus | "all" | "library" | "set aside" | `custom:${string}`;
+type StatusTab = GameStatus | "all" | "library" | `custom:${string}`;
 type MissingFilter = "none" | "playtime" | "rating" | "tags" | "description";
 type CardDensity = "compact" | "cozy" | "large";
 
@@ -192,32 +190,82 @@ function onCardChanged(
   if (game) Object.assign(game, fields);
 }
 
-// ---- set aside, for one game from its card or every selected one ----
-const organizing = ref<{
+// ---- moving games into one of your tabs, from a card or every selected one ----
+const moving = ref<{
   games: Game[];
   bulk: boolean;
 } | null>(null);
-function organizeSelected() {
+function moveSelected() {
   if (!selectedIds.value.size) return;
-  organizing.value = {
+  moving.value = {
     games: games.value.filter((g) => selectedIds.value.has(g.id)),
     bulk: true,
   };
 }
-function organizeOne(game: Game) {
-  organizing.value = { games: [game], bulk: false };
+function moveOne(game: Game) {
+  moving.value = { games: [game], bulk: false };
 }
-function onOrganized(
-  ids: string[],
-  fields: Partial<Pick<Game, "setAsideAt" | "setAsideReason">>,
-) {
-  for (const g of games.value) if (ids.includes(g.id)) Object.assign(g, fields);
-  if (organizing.value?.bulk) {
-    bulkEditResultVerb.value = "Updated";
-    bulkEditResultCount.value = ids.length;
+// what the last move did, with what each game had before so it can be undone
+const moveNotice = ref<{
+  text: string;
+  before: { id: string; collections: string[] }[];
+  error?: string;
+} | null>(null);
+let moveNoticeTimer: ReturnType<typeof setTimeout> | null = null;
+function showMoveNotice(next: typeof moveNotice.value) {
+  if (moveNoticeTimer) clearTimeout(moveNoticeTimer);
+  moveNotice.value = next;
+  moveNoticeTimer = setTimeout(() => (moveNotice.value = null), 8000);
+}
+function onMoved(changed: Game[], count: number, tabName: string | null) {
+  const before: { id: string; collections: string[] }[] = [];
+  for (const u of changed) {
+    const g = games.value.find((x) => x.id === u.id);
+    if (!g) continue;
+    before.push({ id: g.id, collections: [...g.collections] });
+    g.collections = u.collections;
+  }
+  const what = count === 1 ? "1 game" : `${count} games`;
+  showMoveNotice({
+    text: tabName
+      ? `Moved ${what} to ${tabName}.`
+      : `Took ${what} out of your tabs.`,
+    before,
+  });
+  if (moving.value?.bulk) {
+    bulkEditResultCount.value = null;
     selectMode.value = false;
     selectedIds.value = new Set();
   }
+}
+async function undoMove() {
+  const notice = moveNotice.value;
+  if (!notice) return;
+  if (moveNoticeTimer) clearTimeout(moveNoticeTimer);
+  let failed = 0;
+  for (const { id, collections } of notice.before) {
+    try {
+      const back = await setGameCollections(id, collections);
+      const g = games.value.find((x) => x.id === id);
+      if (g) g.collections = back.collections;
+    } catch {
+      failed++;
+    }
+  }
+  if (failed)
+    moveNotice.value = {
+      text: notice.text,
+      before: [],
+      error: `${failed} of ${notice.before.length} could not be put back. Move them by hand.`,
+    };
+  else
+    showMoveNotice({
+      text:
+        notice.before.length === 1
+          ? "Put it back where it was."
+          : "Put them back where they were.",
+      before: [],
+    });
 }
 
 function toggleSelect(game: Game, shiftKey = false) {
@@ -604,26 +652,19 @@ const statusOptions: StatusTab[] = [
   "dropped",
   "backlog",
   "wishlist",
-  "set aside",
 ];
 
-// A set-aside game is only shown on its own tab, and a game one of your
-// "only show these here" tabs holds is only shown on that tab.
-const shownGames = computed(() =>
-  games.value.filter((g) => !isSetAside(g) && !claimedByTab(g)),
-);
+// a game one of your "only show these here" tabs holds is only shown on that tab
+const shownGames = computed(() => games.value.filter((g) => !claimedByTab(g)));
 const customById = computed(
   () => new Map(customTabs.value.map((t) => [`custom:${t.id}`, t])),
 );
-// the games a tab you made holds; set-aside ones stay on their own tab
+// the games a tab you made holds
 function inCustomTab(id: string): Game[] {
   const tab = customById.value.get(id);
   if (!tab) return [];
   return games.value.filter(
-    (g) =>
-      !isSetAside(g) &&
-      matchesCustomTab(g, tab) &&
-      (tab.hideElsewhere || !claimedByTab(g)),
+    (g) => matchesCustomTab(g, tab) && (tab.hideElsewhere || !claimedByTab(g)),
   );
 }
 // a tab you made can be picked by its id, like the built-in ones
@@ -741,7 +782,6 @@ const statusCounts = computed(() => {
   };
   for (const g of shown) counts[g.status] = (counts[g.status] ?? 0) + 1;
   counts.library = shown.filter(inLibrary).length;
-  counts["set aside"] = games.value.filter(isSetAside).length;
   for (const id of customById.value.keys()) counts[id] = inCustomTab(id).length;
   return counts;
 });
@@ -953,7 +993,7 @@ function anyModalOpen(): boolean {
     showBulkEditModal.value ||
     !!collectionPickerGame.value ||
     !!bulkPickerGames.value ||
-    !!organizing.value ||
+    !!moving.value ||
     isCommandPaletteOpen.value
   );
 }
@@ -1181,18 +1221,13 @@ function openGame(game: Game) {
 const filteredGames = computed(() => {
   let result = statusFilter.value.startsWith("custom:")
     ? inCustomTab(statusFilter.value)
-    : statusFilter.value === "set aside"
-      ? games.value.filter(isSetAside)
-      : shownGames.value;
+    : shownGames.value;
 
   if (statusFilter.value === "library") {
     result = result.filter(inLibrary);
   } else if (statusFilter.value === "all") {
     result = result.filter(inAllTab);
-  } else if (
-    statusFilter.value !== "set aside" &&
-    !statusFilter.value.startsWith("custom:")
-  ) {
+  } else if (!statusFilter.value.startsWith("custom:")) {
     result = result.filter((g) => g.status === statusFilter.value);
   }
   if (platformFilter.value !== "all") {
@@ -1360,6 +1395,17 @@ const hasAnyGames = computed(() => games.value.length > 0);
 const isEmpty = computed(
   () => !loading.value && !error.value && filteredGames.value.length === 0,
 );
+// the open tab is one you move games into, and nothing is in it yet
+const emptyHoldingTab = computed(() => {
+  const tab = customById.value.get(statusFilter.value);
+  return tab?.holds && inCustomTab(statusFilter.value).length === 0
+    ? tab
+    : null;
+});
+function startPickingForTab() {
+  statusFilter.value = "all";
+  selectMode.value = true;
+}
 
 // zero-result search suggestions, a cheap edit-distance check against
 // every known title, not a real fuzzy-search index, but enough to catch
@@ -1716,10 +1762,10 @@ function cardsInRow(rowIndex: number): Game[] {
           type="button"
           class="btn-outline"
           :disabled="!selectedIds.size"
-          title="Keep them, but out of your library tabs, Home and counts"
-          @click="organizeSelected"
+          title="Put them in one of your tabs, and only there"
+          @click="moveSelected"
         >
-          Set aside
+          Move to tab
         </button>
         <button
           type="button"
@@ -1736,6 +1782,17 @@ function cardsInRow(rowIndex: number): Game[] {
           @click="showBulkEditModal = true"
         >
           Bulk Edit
+        </button>
+      </div>
+      <div v-if="moveNotice" class="form-success bulk-success move-notice">
+        <span>{{ moveNotice.error ?? moveNotice.text }}</span>
+        <button
+          v-if="moveNotice.before.length"
+          type="button"
+          class="move-undo"
+          @click="undoMove"
+        >
+          Undo
         </button>
       </div>
       <div
@@ -2147,6 +2204,7 @@ function cardsInRow(rowIndex: number): Game[] {
           :collection-options="tabCollectionOptions"
           :games="games"
           @close="showTabsEditor = false"
+          @games-changed="loadGames"
         />
       </Teleport>
 
@@ -2190,7 +2248,17 @@ function cardsInRow(rowIndex: number): Game[] {
           <path d="M8 13h.01M12 13h.01M16 13h.01" />
         </svg>
         <h3 v-if="!hasAnyGames">Your library is empty</h3>
-        <p>
+        <template v-if="hasAnyGames && emptyHoldingTab">
+          <h3>Nothing in {{ emptyHoldingTab.name }} yet</h3>
+          <p>
+            Right-click a game (or swipe left on it on a phone) and pick Move to
+            tab, or select several and use Move to tab.
+          </p>
+          <button type="button" class="btn-outline" @click="startPickingForTab">
+            Pick games
+          </button>
+        </template>
+        <p v-else>
           {{
             hasAnyGames
               ? "Nothing matches. Try a different filter or search."
@@ -2210,14 +2278,14 @@ function cardsInRow(rowIndex: number): Game[] {
           </button>
         </div>
         <button
-          v-if="hasAnyGames"
+          v-if="hasAnyGames && !emptyHoldingTab"
           type="button"
           class="btn-outline"
           @click="clearAllFilters"
         >
           Clear filters
         </button>
-        <template v-else>
+        <template v-else-if="!hasAnyGames">
           <button type="button" class="btn-solid" @click="openAddModal">
             + Add Game
           </button>
@@ -2265,7 +2333,7 @@ function cardsInRow(rowIndex: number): Game[] {
               @add-to-collection="handleAddToCollection"
               @toggle-select="toggleSelect"
               @changed="onCardChanged"
-              @organize="organizeOne"
+              @move-to-tab="moveOne"
             />
           </div>
         </div>
@@ -2701,11 +2769,11 @@ function cardsInRow(rowIndex: number): Game[] {
           @close="collectionPickerGame = null"
           @added="onCollectionAdded"
         />
-        <OrganizeDialog
-          v-if="organizing"
-          :games="organizing.games"
-          @close="organizing = null"
-          @saved="onOrganized"
+        <MoveToTabDialog
+          v-if="moving"
+          :games="moving.games"
+          @close="moving = null"
+          @moved="onMoved"
         />
         <CollectionPickerModal
           v-if="bulkPickerGames"
@@ -2717,6 +2785,7 @@ function cardsInRow(rowIndex: number): Game[] {
         <BulkEditModal
           v-if="showBulkEditModal"
           :game-ids="Array.from(selectedIds)"
+          :games="games.filter((g) => selectedIds.has(g.id))"
           @close="showBulkEditModal = false"
           @saved="onBulkEditSaved"
         />
@@ -3421,6 +3490,25 @@ function cardsInRow(rowIndex: number): Game[] {
 .btn-solid:disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+.move-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.move-undo {
+  margin-left: auto;
+  padding: 2px 10px;
+  border: 1px solid color-mix(in srgb, var(--ui-success) 45%, transparent);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.move-undo:hover {
+  background: color-mix(in srgb, var(--ui-success) 16%, transparent);
 }
 .form-success.bulk-success {
   color: var(--ui-good-text);
