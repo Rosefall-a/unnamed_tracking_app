@@ -432,16 +432,10 @@ function copyFolderPath() {
       </Teleport>
     </div>
 
+    <!-- time and status first, right under the cover, then name and rating -->
     <div class="card-info">
-      <div class="title-row">
-        <h3 class="title" :class="{ 'gold-t': done && has('gold_title') }">
-          {{ game.title }}
-        </h3>
-        <span class="score-tag" :class="{ empty: !score }">{{
-          score ? `★ ${score.sum.toFixed(1)}` : "–"
-        }}</span>
-      </div>
       <div class="meta-row">
+        <span class="playtime">{{ playtimeLabel }}</span>
         <span v-if="done && has('caption')" class="tro"
           ><TrophyIcon />100%</span
         >
@@ -449,7 +443,14 @@ function copyFolderPath() {
           ><TrophyIcon />{{ countText ?? "100%" }}</span
         >
         <span v-else class="status">{{ localStatus }}</span>
-        <span class="playtime">{{ playtimeLabel }}</span>
+      </div>
+      <div class="title-row">
+        <h3 class="title" :class="{ 'gold-t': done && has('gold_title') }">
+          {{ game.title }}
+        </h3>
+        <span class="score-tag" :class="{ empty: !score }">{{
+          score ? `★ ${score.sum.toFixed(1)}` : "–"
+        }}</span>
       </div>
     </div>
   </div>
@@ -504,6 +505,9 @@ function copyFolderPath() {
 .meta-row .tro {
   color: var(--mk);
   font-weight: 600;
+  /* the trophy is taller than the text; capped so the 100% line is no taller
+     than a plain one and names below line up across the row */
+  max-height: 1.3em;
 }
 .cover {
   position: relative;
@@ -799,7 +803,7 @@ function copyFolderPath() {
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  margin-top: 2px;
+  margin-bottom: 3px;
   min-width: 0;
   font-size: 0.7rem;
   color: var(--text-faint, var(--ui-faint));
