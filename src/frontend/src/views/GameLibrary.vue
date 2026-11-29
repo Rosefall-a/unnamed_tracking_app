@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { getUi, removeUi, setUi, uiStateReady } from "../state/uiState";
+import { gamesOpeningTab, lastGameTab } from "../state/sidebarPrefs";
 import "../styles/shared/sortHead.css";
 import { sizedAssetUrl } from "../utils/gameImages";
 import HeartIcon from "../components/HeartIcon.vue";
@@ -790,7 +791,25 @@ const statusCounts = computed(() => {
 const queryStatus = route.query.status;
 if (typeof queryStatus === "string" && isKnownTab(queryStatus)) {
   statusFilter.value = queryStatus as StatusTab;
+} else {
+  // otherwise the tab picked in Settings, Games opens on. Your own tabs come
+  // with your account, so one of those can only be opened once that loads,
+  // and not if you already picked another tab meanwhile.
+  const opening = gamesOpeningTab();
+  if (isKnownTab(opening)) statusFilter.value = opening as StatusTab;
+  else if (!uiStateReady.value && opening.startsWith("custom:")) {
+    const stop = watch(uiStateReady, (ready) => {
+      if (!ready) return;
+      stop();
+      if (statusFilter.value === "all" && isKnownTab(opening))
+        statusFilter.value = opening as StatusTab;
+    });
+  }
 }
+// remembered for "Last used"
+watch(statusFilter, (tab) => {
+  if (uiStateReady.value) lastGameTab.value = tab;
+});
 const querySort = route.query.sort;
 if (
   typeof querySort === "string" &&

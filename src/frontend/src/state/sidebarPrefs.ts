@@ -71,6 +71,17 @@ export const lastMediaPage = pref<string>(
   (v) => v === "/anime" || v === "/movies" || v === "/tv",
 );
 
+// The tab the games library opens on: "last" for the one you had open last
+// time, or a tab's id ("all", "library", a status, "custom:<id>"). A tab that
+// no longer exists falls back to All on the page itself.
+const TAB_ID = (v: unknown) =>
+  typeof v === "string" && v.length > 0 && v.length <= 80;
+export const gamesOpensOn = pref<string>("gamesOpensOn", "last", TAB_ID);
+export const lastGameTab = pref<string>("lastGameTab", "all", TAB_ID);
+export function gamesOpeningTab(): string {
+  return gamesOpensOn.value === "last" ? lastGameTab.value : gamesOpensOn.value;
+}
+
 export function mediaHome(): string {
   const pick = mediaOpensOn.value;
   if (pick === "anime") return "/anime";

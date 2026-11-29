@@ -79,6 +79,7 @@ const RAW: Raw[] = [
   ["Jump back in", "look", "nav", "recent last played watched sidebar"],
   ["Pinned", "look", "nav", "pin pinned favourite sidebar"],
   ["Media opens on", "look", "nav", "media anime movies tv last used sidebar"],
+  ["Games opens on", "look", "nav", "games tab all library last used start"],
   ["Sidebar search bar", "look", "nav", "search ctrl k sidebar"],
   ["Weekly digest", "look", "views", "home summary week played"],
   [
