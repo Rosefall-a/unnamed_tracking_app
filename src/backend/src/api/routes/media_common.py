@@ -195,9 +195,13 @@ async def library_page(  # pylint: disable=too-many-arguments,too-many-positiona
         offset=skip,
         limit=limit,
         status_counts=status_counts,
-        # the ranks cover the whole library and only change when a rating does, so
+        # the ranks cover the whole tab and only change when a rating does, so
         # they come with the first page; the pages after it do not ask again
-        score_ranks=await score_ranks(db, model, user_id) if skip == 0 else {},
+        score_ranks=(
+            await score_ranks(db, model, user_id, status_filter, status_values)
+            if skip == 0
+            else {}
+        ),
     )
 
 

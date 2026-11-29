@@ -2,6 +2,7 @@
 import { mediaPriority } from "../utils/priority";
 import { ref, computed, onMounted } from "vue";
 import { useKeptAlive } from "../utils/useKeptAlive";
+import { useChangesWhileAway } from "../utils/changesWhileAway";
 import { readSavedSort } from "../utils/librarySort";
 import { fetchLoadedExtent, STALE_AFTER_MS } from "../utils/libraryPaging";
 import type { LibraryFilters } from "../utils/libraryFilters";
@@ -13,6 +14,7 @@ import {
   searchTVShowMetadata,
   createTVShow,
   updateSeason,
+  tvShowChanges,
 } from "../services/tvShows";
 import type { SeasonUpdateInput } from "../services/tvShows";
 import type { TVShow, TVShowStatus } from "../types/tv_show";
@@ -183,8 +185,14 @@ async function reload() {
 
 onMounted(load);
 // a library read a moment ago is left alone; an older one is checked again
+// titles saved elsewhere (their own page) are caught up on their own
+const catchUp = useChangesWhileAway(tvShowChanges, shows, {
+  refreshMeta,
+  reload: () => void reload(),
+});
 useKeptAlive(() => {
   if (Date.now() - loadedAt >= STALE_AFTER_MS) void reload();
+  else catchUp();
 });
 
 function findShow(id: string): TVShow {

@@ -54,7 +54,7 @@ import { preferences } from "../state/preferences";
 import GameTopBar from "../components/GameTopBar.vue";
 import SegmentedTabs from "../components/SegmentedTabs.vue";
 import type { SegmentOption } from "../components/SegmentedTabs.vue";
-import { computeScore } from "../utils/scoring";
+import { computeScore, rankRatedGames } from "../utils/scoring";
 import DOMPurify from "dompurify";
 import { withLocalPictures } from "../utils/localPictures";
 import {
@@ -1237,18 +1237,17 @@ function openGame(game: Game) {
   router.push(`/games/${game.id}`);
 }
 
-const filteredGames = computed(() => {
-  let result = statusFilter.value.startsWith("custom:")
-    ? inCustomTab(statusFilter.value)
-    : shownGames.value;
+// every game in the open tab, before search and filters
+const gamesInOpenTab = computed(() => {
+  const tab = statusFilter.value;
+  if (tab.startsWith("custom:")) return inCustomTab(tab);
+  if (tab === "library") return shownGames.value.filter(inLibrary);
+  if (tab === "all") return shownGames.value.filter(inAllTab);
+  return shownGames.value.filter((g) => g.status === tab);
+});
 
-  if (statusFilter.value === "library") {
-    result = result.filter(inLibrary);
-  } else if (statusFilter.value === "all") {
-    result = result.filter(inAllTab);
-  } else if (!statusFilter.value.startsWith("custom:")) {
-    result = result.filter((g) => g.status === statusFilter.value);
-  }
+const filteredGames = computed(() => {
+  let result = gamesInOpenTab.value;
   if (platformFilter.value !== "all") {
     result = result.filter((g) =>
       g.platforms.some(
@@ -1660,15 +1659,11 @@ const CARD_COLUMNS = computed(() => {
 const cardRowCount = computed(() =>
   Math.ceil(filteredGames.value.length / CARD_COLUMNS.value),
 );
-// Same as Media: a leaderboard position among everything that has a rating,
-// highest first, generated rather than assigned
-const rankByGameId = computed(() => {
-  const rated = games.value
-    .map((g) => ({ id: g.id, sum: computeScore(g)?.sum ?? null }))
-    .filter((g): g is { id: string; sum: number } => g.sum !== null)
-    .sort((a, b) => b.sum - a.sum);
-  return new Map(rated.map((g, i) => [g.id, i + 1]));
-});
+// Same as Media: a leaderboard position among the rated games in the open
+// tab, highest first, so a tab counts 1, 2, 3 with no gaps for games kept in
+// other tabs. Search and filters leave it alone, and ties go by title so two
+// games with the same score never swap places.
+const rankByGameId = computed(() => rankRatedGames(gamesInOpenTab.value));
 const rowVirtualizer = useWindowVirtualizer(
   computed(() => ({
     count: cardRowCount.value,

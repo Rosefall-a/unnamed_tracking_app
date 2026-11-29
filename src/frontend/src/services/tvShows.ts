@@ -203,6 +203,7 @@ export const getTVShow = api.get;
 export const createTVShow = api.create;
 export const updateTVShow = api.update;
 export const deleteTVShow = api.remove;
+export const tvShowChanges = api.changes;
 export type TrashedTVShow = TrashedMedia;
 export const fetchTVShowTrash = api.fetchTrash;
 export const restoreTVShow = api.restore;
@@ -349,6 +350,7 @@ export async function createSeason(
     body: JSON.stringify(seasonInputToBody(input)),
   });
   const raw = await handle<BackendTVShow>(response, "create season");
+  tvShowCache.noteChange(showId);
   return mapBackendTVShow(raw);
 }
 
@@ -383,6 +385,7 @@ export async function updateSeason(
     body: JSON.stringify(body),
   });
   const raw = await handle<BackendTVShow>(response, "update season");
+  tvShowCache.noteChange(showId);
   return mapBackendTVShow(raw);
 }
 
@@ -430,6 +433,7 @@ export async function updateEpisode(
     },
   );
   const raw = await handle<BackendTVShow>(response, "update episode");
+  tvShowCache.noteChange(showId);
   return mapBackendTVShow(raw);
 }
 
@@ -452,6 +456,7 @@ export async function bulkSetEpisodesWatched(
     },
   );
   const raw = await handle<BackendTVShow>(response, "bulk-update episodes");
+  tvShowCache.noteChange(showId);
   return mapBackendTVShow(raw);
 }
 
@@ -464,6 +469,7 @@ export async function deleteSeason(
     credentials: "include",
   });
   const raw = await handle<BackendTVShow>(response, "delete season");
+  tvShowCache.noteChange(showId);
   return mapBackendTVShow(raw);
 }
 

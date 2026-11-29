@@ -222,6 +222,7 @@ export const getAnime = api.get;
 export const createAnime = api.create;
 export const updateAnime = api.update;
 export const deleteAnime = api.remove;
+export const animeChanges = api.changes;
 export type TrashedAnime = TrashedMedia;
 export const fetchAnimeTrash = api.fetchTrash;
 export const restoreAnime = api.restore;
@@ -382,6 +383,7 @@ export async function createSeason(
     body: JSON.stringify(seasonInputToBody(input)),
   });
   const raw = await handle<BackendAnime>(response, "create season");
+  animeCache.noteChange(showId);
   return mapBackendAnime(raw);
 }
 
@@ -416,6 +418,7 @@ export async function updateSeason(
     body: JSON.stringify(body),
   });
   const raw = await handle<BackendAnime>(response, "update season");
+  animeCache.noteChange(showId);
   return mapBackendAnime(raw);
 }
 
@@ -463,6 +466,7 @@ export async function updateEpisode(
     },
   );
   const raw = await handle<BackendAnime>(response, "update episode");
+  animeCache.noteChange(showId);
   return mapBackendAnime(raw);
 }
 
@@ -485,6 +489,7 @@ export async function bulkSetEpisodesWatched(
     },
   );
   const raw = await handle<BackendAnime>(response, "bulk-update episodes");
+  animeCache.noteChange(showId);
   return mapBackendAnime(raw);
 }
 
@@ -497,6 +502,7 @@ export async function deleteSeason(
     credentials: "include",
   });
   const raw = await handle<BackendAnime>(response, "delete season");
+  animeCache.noteChange(showId);
   return mapBackendAnime(raw);
 }
 
