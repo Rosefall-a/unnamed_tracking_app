@@ -11,11 +11,21 @@ export interface EntityCache<T extends { id: string }> {
   /** true once a full list has been loaded, so all() is complete */
   listLoaded(): boolean;
   markListLoaded(): void;
+  /** a title was saved, added or removed (not just read) */
+  noteChange(id: string): void;
+  /** a counter that goes up with every noteChange */
+  stamp(): number;
+  /** the titles saved, added or removed after `stamp` */
+  changedSince(stamp: number): string[];
 }
 
 export function createEntityCache<T extends { id: string }>(): EntityCache<T> {
   const map = new Map<string, T>();
   let loaded = false;
+  // id -> the stamp of its last save, so a library that was away can pick up
+  // just the titles that changed instead of reading everything again
+  const changes = new Map<string, number>();
+  let clock = 0;
   return {
     put(item) {
       map.set(item.id, item);
@@ -28,5 +38,9 @@ export function createEntityCache<T extends { id: string }>(): EntityCache<T> {
     markListLoaded: () => {
       loaded = true;
     },
+    noteChange: (id) => void changes.set(id, ++clock),
+    stamp: () => clock,
+    changedSince: (stamp) =>
+      [...changes].filter(([, at]) => at > stamp).map(([id]) => id),
   };
 }

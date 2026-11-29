@@ -2,6 +2,7 @@
 import { mediaPriority } from "../utils/priority";
 import { ref, computed, onMounted } from "vue";
 import { useKeptAlive } from "../utils/useKeptAlive";
+import { useChangesWhileAway } from "../utils/changesWhileAway";
 import { readSavedSort } from "../utils/librarySort";
 import { fetchLoadedExtent, STALE_AFTER_MS } from "../utils/libraryPaging";
 import type { LibraryFilters } from "../utils/libraryFilters";
@@ -12,6 +13,7 @@ import {
   movieToInput,
   searchMovieMetadata,
   createMovie,
+  movieChanges,
 } from "../services/movies";
 import type { Movie, MovieStatus } from "../types/movie";
 import { localMediaImage } from "../utils/mediaImages";
@@ -179,8 +181,14 @@ async function reload() {
 
 onMounted(load);
 // a library read a moment ago is left alone; an older one is checked again
+// titles saved elsewhere (their own page) are caught up on their own
+const catchUp = useChangesWhileAway(movieChanges, movies, {
+  refreshMeta,
+  reload: () => void reload(),
+});
 useKeptAlive(() => {
   if (Date.now() - loadedAt >= STALE_AFTER_MS) void reload();
+  else catchUp();
 });
 
 function findMovie(id: string): Movie {

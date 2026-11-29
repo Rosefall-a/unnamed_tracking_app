@@ -125,6 +125,7 @@ export const getMovie = api.get;
 export const createMovie = api.create;
 export const updateMovie = api.update;
 export const deleteMovie = api.remove;
+export const movieChanges = api.changes;
 export type TrashedMovie = TrashedMedia;
 export const fetchMovieTrash = api.fetchTrash;
 export const restoreMovie = api.restore;

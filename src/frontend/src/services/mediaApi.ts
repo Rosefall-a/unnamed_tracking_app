@@ -142,7 +142,9 @@ export function createMediaApi<
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(toBody(input)),
     });
-    return map(await handle<Raw>(response, `create ${noun}`));
+    const created = map(await handle<Raw>(response, `create ${noun}`));
+    cache.noteChange(created.id);
+    return created;
   }
 
   async function update(id: string, input: Input): Promise<Entity> {
@@ -152,7 +154,9 @@ export function createMediaApi<
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(toBody(input)),
     });
-    return map(await handle<Raw>(response, `update ${noun} ${id}`));
+    const updated = map(await handle<Raw>(response, `update ${noun} ${id}`));
+    cache.noteChange(id);
+    return updated;
   }
 
   async function remove(id: string): Promise<void> {
@@ -164,6 +168,7 @@ export function createMediaApi<
     if (!response.ok && response.status !== 204) {
       throw new Error(`Could not delete ${noun} ${id}: ${response.status}`);
     }
+    cache.noteChange(id);
   }
 
   async function fetchTrash(): Promise<TrashedMedia[]> {
@@ -182,7 +187,9 @@ export function createMediaApi<
     if (!response.ok) {
       throw new Error(`Could not restore ${noun} ${id}: ${response.status}`);
     }
-    return map(await response.json());
+    const restored = map(await response.json());
+    cache.noteChange(id);
+    return restored;
   }
 
   async function purge(id: string): Promise<void> {
@@ -206,7 +213,16 @@ export function createMediaApi<
     return ((await response.json()) as { deleted: number }).deleted;
   }
 
+  // for a library coming back to the screen: which titles changed while it
+  // was away, and their latest copy (none means it was removed)
+  const changes = {
+    stamp: () => cache.stamp(),
+    since: (stamp: number) => cache.changedSince(stamp),
+    latest: (id: string) => cache.peek(id),
+  };
+
   return {
+    changes,
     fetchPage,
     fetchAll,
     get,

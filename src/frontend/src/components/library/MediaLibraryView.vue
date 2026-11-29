@@ -408,19 +408,23 @@ function matchesFilterState(it: LibraryCardVM): boolean {
   return matchesFilters(it, filters.value);
 }
 
-// Rank is generated, not manually assigned — a leaderboard position among
-// everything that's been rated, highest score first. Nothing without a
-// score participates, so there's no ranking to show for it yet.
+// Rank is generated, not manually assigned: a leaderboard position among
+// the rated titles in the open tab, highest score first, ties by title.
+// Nothing without a score participates, so there's no ranking to show for it.
 const rankByItemId = computed(() => {
-  // The server ranks the whole library; the loaded items alone would give
-  // a title the wrong rank whenever it is paginated or searched.
+  // The server ranks the whole tab; the loaded items alone would give a
+  // title the wrong rank whenever it is paginated or searched.
   if (props.scoreRanks && Object.keys(props.scoreRanks).length) {
     return new Map(Object.entries(props.scoreRanks));
   }
   const ranked = props.items
     .filter((it) => it.score !== null)
     .slice()
-    .sort((a, b) => (b.score as number) - (a.score as number));
+    .sort(
+      (a, b) =>
+        (b.score as number) - (a.score as number) ||
+        a.title.localeCompare(b.title, undefined, { sensitivity: "base" }),
+    );
   const map = new Map<string, number>();
   ranked.forEach((it, idx) => map.set(it.id, idx + 1));
   return map;
@@ -1468,16 +1472,18 @@ defineExpose({ openQuickAdd });
                   </button>
                 </div>
               </div>
+              <!-- progress and type first, right under the cover, then name
+                   and rating, the same order as a game's card -->
               <div class="shelf-body">
+                <div class="shelf-meta-row">
+                  <span class="shelf-sub">{{ it.progressLabel }}</span>
+                  <span class="shelf-type">{{ it.format ?? typeLabel }}</span>
+                </div>
                 <div class="shelf-title-row">
                   <div class="shelf-title">{{ it.title }}</div>
                   <div class="score-tag" :class="{ empty: !it.score }">
                     {{ it.score ? `★ ${it.score}` : "–" }}
                   </div>
-                </div>
-                <div class="shelf-meta-row">
-                  <span class="shelf-type">{{ it.format ?? typeLabel }}</span>
-                  <span class="shelf-sub">{{ it.progressLabel }}</span>
                 </div>
                 <div class="shelf-progress-row">
                   <div class="list-progress-track">
@@ -2766,7 +2772,7 @@ defineExpose({ openQuickAdd });
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  margin-top: 2px;
+  margin-bottom: 3px;
   min-width: 0;
 }
 .shelf-meta-row .shelf-type {

@@ -153,7 +153,8 @@ import {
   saveAchievementLocal,
 } from "../state/achievementLocal";
 import type { AchievementLocal } from "../state/achievementLocal";
-import { computeScore } from "../utils/scoring";
+import { computeScore, rankRatedGames } from "../utils/scoring";
+import { claimedByTab } from "../state/gameTabs";
 import DOMPurify from "dompurify";
 import { withLocalPictures } from "../utils/localPictures";
 import { useConfirm, usePrompt } from "../state/dialog";
@@ -1104,16 +1105,23 @@ const ratingParts = computed(() => {
     .map((r) => ({ name: r.name, value: shown(r.value) }));
 });
 
-// Where this game sits among everything you have rated, highest score first,
-// the same ranking the library shows. Only for a game that has a score.
+// Where this game sits among the rated games of the tab it shows in, the
+// same number its card shows there: Library when it is in Library, otherwise
+// the tab of yours that keeps it, otherwise its status tab.
 const libraryRank = computed(() => {
   const g = game.value;
   if (!g || !tally.value || !libraryGames.value.length) return null;
-  const others = libraryGames.value
-    .filter((x) => x.id !== g.id)
-    .map((x) => computeScore(x)?.sum)
-    .filter((sum): sum is number => typeof sum === "number");
-  return 1 + others.filter((sum) => sum > tally.value!.sum).length;
+  const all = libraryGames.value.map((x) => (x.id === g.id ? g : x));
+  const claim = claimedByTab(g);
+  const inLibrary = (x: Game) =>
+    preferences.value.library_statuses_game.includes(x.status) &&
+    !claimedByTab(x);
+  const peers = claim
+    ? all.filter((x) => claimedByTab(x)?.id === claim.id)
+    : inLibrary(g)
+      ? all.filter(inLibrary)
+      : all.filter((x) => x.status === g.status && !claimedByTab(x));
+  return rankRatedGames(peers).get(g.id) ?? null;
 });
 
 // The few figures worth seeing first, like the row at the top of a Media
