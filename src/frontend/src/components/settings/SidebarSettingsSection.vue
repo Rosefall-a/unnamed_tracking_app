@@ -9,6 +9,7 @@ import SegmentedControl from "./SegmentedControl.vue";
 import { sidebarMode, type SidebarMode } from "../../state/sidebarMode";
 import {
   JUMP_COUNTS,
+  gamesOpensOn,
   mediaOpensOn,
   movePin,
   sidebarJumpCount,
@@ -23,6 +24,7 @@ import {
 } from "../../state/sidebarPrefs";
 import { allTitles, ensure, KIND_NOUN } from "../../home/data";
 import { usesShowMode } from "../../state/navData";
+import { shownTabs } from "../../state/gameTabs";
 
 const STYLES: { value: SidebarStyle; label: string; sub: string }[] = [
   {
@@ -77,6 +79,18 @@ const MEDIA_OPTIONS = [
   { value: "tv", label: "TV" },
   { value: "last", label: "Last used" },
 ];
+// every games tab you have showing, your own ones included
+const GAMES_OPTIONS = computed(() => [
+  { value: "last", label: "Last used" },
+  ...shownTabs.value.map((t) => ({ value: t.id, label: t.label })),
+]);
+// a tab picked here and later deleted or hidden reads as All, which is what
+// the library falls back to
+const gamesPick = computed(() =>
+  GAMES_OPTIONS.value.some((o) => o.value === gamesOpensOn.value)
+    ? gamesOpensOn.value
+    : "all",
+);
 const COUNT_OPTIONS = JUMP_COUNTS.map((n) => ({
   value: String(n),
   label: String(n),
@@ -175,6 +189,21 @@ function pin(t: (typeof allTitles.value)[number]) {
         :options="MEDIA_OPTIONS"
         @update:model-value="mediaOpensOn = $event as MediaOpensOn"
       />
+    </SettingsRow>
+    <SettingsRow
+      label="Games opens on"
+      hint="The tab the games library shows when you open it. Links that ask for a tab, like Home's rows, still go to theirs."
+    >
+      <select
+        class="st-select"
+        :value="gamesPick"
+        aria-label="Games opens on"
+        @change="gamesOpensOn = ($event.target as HTMLSelectElement).value"
+      >
+        <option v-for="o in GAMES_OPTIONS" :key="o.value" :value="o.value">
+          {{ o.label }}
+        </option>
+      </select>
     </SettingsRow>
   </SettingsCard>
 
