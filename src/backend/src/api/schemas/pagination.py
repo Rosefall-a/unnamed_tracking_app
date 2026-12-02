@@ -7,6 +7,18 @@ from pydantic import BaseModel, Field
 T = TypeVar("T")
 
 
+class OwnedTitle(BaseModel):
+    """Just enough of a title to say it is already in the library."""
+
+    id: str
+    titles: list[str]
+    year: str | None
+    status: str
+    score: float | None
+    # "mal:5114", "anilist:21", "tvmaze:82": the same title at a provider
+    ids: list[str]
+
+
 class PaginatedResponse(BaseModel, Generic[T]):
     """A page of results plus the authoritative total matching the query."""
 
@@ -15,29 +27,26 @@ class PaginatedResponse(BaseModel, Generic[T]):
     offset: int = Field(ge=0)
     limit: int = Field(gt=0)
     status_counts: dict[str, int] = Field(default_factory=dict)
-    # id -> leaderboard position among the rated titles in the tab being
-    # viewed (Library, Watching...), highest first. Search, filters and paging
-    # do not change it, so a title keeps its number while you look around.
+    # id -> leaderboard position among the rated titles in the user's Library
+    # (Settings > Library), highest first. A title outside it, like a wishlist
+    # one, has no rank, so Library counts with no gaps. Tabs, search, filters
+    # and paging never change a title's number.
     score_ranks: dict[str, int] = Field(default_factory=dict)
 
 
 async def score_ranks(  # type: ignore[no-untyped-def]
-    db, model, user_id, status_filter=None, status_values=None
+    db, model, user_id, statuses
 ) -> dict[str, int]:
-    """Rank the user's rated, non-deleted rows of ``model``, counting only the
-    statuses of the open tab so its numbers run 1, 2, 3 with no gaps. Ties go
-    by title, so two titles with the same score never swap places."""
+    """Rank the user's rated, non-deleted rows of ``model`` in ``statuses`` (their
+    Library). Ties go by title, so two titles with the same score never swap places."""
     from sqlalchemy import select
 
     stmt = select(model.id).where(
         model.user_id == user_id,
         model.deleted_at.is_(None),
         model.rating_overall.is_not(None),
+        model.status.in_(statuses),
     )
-    if status_filter is not None:
-        stmt = stmt.where(model.status == status_filter)
-    if status_values is not None:
-        stmt = stmt.where(model.status.in_(status_values))
     result = await db.execute(
         stmt.order_by(model.rating_overall.desc(), model.sort_title, model.id)
     )

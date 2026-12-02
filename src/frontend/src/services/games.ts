@@ -20,6 +20,7 @@ import type {
 // nothing outside this file should ever see raw backend data directly.
 export interface BackendGame {
   id: string;
+  external_id?: string | null;
   title: string;
   sort_title: string;
   description: string | null;
@@ -149,6 +150,7 @@ export function mapBackendGame(raw: BackendGame): Game {
     folderLocation: raw.folder_location,
     releaseDate: raw.release_date,
     source: raw.source,
+    externalId: raw.external_id ?? null,
     platform: raw.platform,
     priority: raw.priority,
     // only a sorting name someone chose, not the one derived from the title

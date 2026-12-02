@@ -117,6 +117,8 @@ export interface Game {
   folderLocation: string | null;
   releaseDate: string | null;
   source: string | null;
+  // the sync's own id for it (a Steam app id)
+  externalId?: string | null;
   // the system it's played on, separate from `source` (where the copy came
   // from), optional so hand-built/mock games don't need it
   platform?: string | null;

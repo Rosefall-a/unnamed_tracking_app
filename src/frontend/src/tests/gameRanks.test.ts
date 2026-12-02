@@ -11,7 +11,7 @@ const g = (id: string, title: string, overall: number | null) => ({
 });
 
 describe("game ranks", () => {
-  it("count only the games given, so a tab runs 1, 2, 3 with no gaps", () => {
+  it("number the rated games given from 1, highest score first", () => {
     const ranks = rankRatedGames([g("a", "Alpha", 9), g("c", "Charlie", 7)]);
     expect([...ranks.entries()]).toEqual([
       ["a", 1],

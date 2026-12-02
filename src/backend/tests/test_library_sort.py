@@ -1,7 +1,7 @@
 """The library is read in the order it is shown, so the first page already holds the
 best of the whole library, and ranks are only worked out for the first page."""
 
-from src.database.models.movies import Movie
+from src.database.models.movies import Movie, MovieStatus
 from src.database.session import SessionLocal
 from tests.test_game_files_flow import flow  # noqa: F401  (the fixture)
 
@@ -51,7 +51,18 @@ async def test_titles_with_the_same_name_do_not_repeat_or_vanish_between_pages(f
 
 
 async def test_ranks_come_with_the_first_page_only(flow) -> None:
-    await _add(flow.user_id, "Ranked", 9)
+    async with SessionLocal() as db:
+        # in the Library: a wishlist title (the default) has no rank
+        db.add(
+            Movie(
+                user_id=flow.user_id,
+                title="Ranked",
+                sort_title="ranked",
+                rating_overall=9,
+                status=MovieStatus.WATCHED,
+            )
+        )
+        await db.commit()
     first = (await flow.client.get("/api/movie/list", params={"limit": 1})).json()
     later = (await flow.client.get("/api/movie/list", params={"limit": 1, "skip": 1})).json()
     assert first["score_ranks"] and not later["score_ranks"]
@@ -108,8 +119,6 @@ async def test_progress_sort_puts_finished_shows_first_across_the_whole_library(
 
 
 async def test_progress_sort_for_movies_counts_watched_as_finished(flow) -> None:
-    from src.database.models.movies import MovieStatus
-
     async with SessionLocal() as db:
         db.add_all(
             [

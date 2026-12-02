@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.routes.media_common import (
     library_page,
+    owned_titles,
     empty_trash,
     purge_row,
     library_statuses,
@@ -28,7 +29,7 @@ from src.api.routes.media_common import (
     title_search,
     trash_listing,
 )
-from src.api.schemas.pagination import PaginatedResponse
+from src.api.schemas.pagination import OwnedTitle, PaginatedResponse
 from src.api.schemas.anime import (
     AnimeCreate,
     AnimeLibraryRead,
@@ -327,13 +328,18 @@ async def get_metadata_by_id(
 @router.post("/create", response_model=AnimeRead, status_code=status.HTTP_201_CREATED)
 async def create_anime(
     payload: AnimeCreate,
+    quick: bool = Query(default=False),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Anime:
     """Create an anime entry, optionally bulk-creating its seasons in the
     same transaction. If `seasons` is omitted entirely (not just an empty
     list), a default "Season 1" is created automatically — most anime
-    never gets a second season added by hand, unlike TV shows."""
+    never gets a second season added by hand, unlike TV shows.
+
+    `quick` (Bulk add) asks AniList nothing: a hundred titles would be hundreds
+    of requests. Their airing dates come with the next airing check, and their
+    Related tab the first time it is opened."""
     data = payload.model_dump(exclude={"seasons"})
     if not data.get("sort_title"):
         data["sort_title"] = _derive_sort_title(data["title"])
@@ -345,7 +351,8 @@ async def create_anime(
     # keep the English/romaji/Japanese spellings when the entry has an AniList
     # id; best-effort, a slow AniList never blocks creation
     if (
-        show.anilist_id
+        not quick
+        and show.anilist_id
         and show.anilist_id.isdigit()
         and not (show.title_english or show.title_romaji or show.title_native)
     ):
@@ -372,14 +379,14 @@ async def create_anime(
     # pass, up to one airing-check interval later — worth the one
     # extra AniList call at creation time so it's there immediately.
     # Best-effort: a slow/unreachable AniList never blocks creation.
-    if show.anilist_id and first_season is not None:
+    if not quick and show.anilist_id and first_season is not None:
         try:
             await quick_check_anime_season(show, first_season)
         except Exception:
             logger.exception("Immediate airing check failed for new anime %r", show.title)
 
     await db.commit()
-    if show.anilist_id:
+    if show.anilist_id and not quick:
         # store its franchise graph now, off the request, so Seasons/Related
         # are ready the first time the title is opened
         asyncio.create_task(refresh_relations_in_background(show.id))
@@ -458,6 +465,22 @@ async def list_anime(
         min_score=min_score, year_column=Anime.first_air_date, year_from=year_from, year_to=year_to,
         sort=sort,
         progress_column=season_progress(Anime, AnimeSeason),
+    )
+
+
+@router.get("/owned", response_model=list[OwnedTitle])
+async def list_owned_anime(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> list[OwnedTitle]:
+    """What the user already has, for marking search results."""
+    return await owned_titles(
+        db,
+        Anime,
+        current_user.id,
+        title_columns=[Anime.title, Anime.title_english, Anime.title_romaji, Anime.title_native],
+        year_column=Anime.first_air_date,
+        id_columns={"anilist": Anime.anilist_id, "mal": Anime.external_id},
     )
 
 

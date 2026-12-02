@@ -73,30 +73,34 @@ class ProviderSpec:
     run: ProviderRun
 
 
+def map_tmdb_show(show: dict[str, Any]) -> dict[str, Any]:
+    result = _blank_result("TMDB", str(show.get("id", "")), show.get("title", ""))
+    result.update(
+        {
+            "description": show.get("overview"),
+            "first_air_date": show.get("first_air_date") or None,
+            "episode_runtime_minutes": show.get("episode_runtime_minutes"),
+            "creators": show.get("creators") or [],
+            "studios": show.get("studios") or [],
+            "countries": show.get("countries") or [],
+            "languages": show.get("languages") or [],
+            "genres": show.get("genres") or [],
+            "poster_url": show.get("poster_url"),
+            "backdrop_url": show.get("backdrop_url"),
+            "tmdb_score": show.get("vote_average"),
+            "seasons": show.get("seasons") or [],
+            "url": show.get("url"),
+        }
+    )
+    return result
+
+
 def _run_tmdb(query: str, limit: int, ctx: ProviderContext) -> list[dict[str, Any]]:
     assert ctx.tmdb_api_key  # guarded by `available`
     client = TMDBClient(api_key=ctx.tmdb_api_key)
     found: list[dict[str, Any]] = []
     for show in client.search_tv(query, limit=limit, year=ctx.year, light=ctx.light):
-        result = _blank_result("TMDB", str(show.get("id", "")), show.get("title", ""))
-        result.update(
-            {
-                "description": show.get("overview"),
-                "first_air_date": show.get("first_air_date") or None,
-                "episode_runtime_minutes": show.get("episode_runtime_minutes"),
-                "creators": show.get("creators") or [],
-                "studios": show.get("studios") or [],
-                "countries": show.get("countries") or [],
-                "languages": show.get("languages") or [],
-                "genres": show.get("genres") or [],
-                "poster_url": show.get("poster_url"),
-                "backdrop_url": show.get("backdrop_url"),
-                "tmdb_score": show.get("vote_average"),
-                "seasons": show.get("seasons") or [],
-                "url": show.get("url"),
-            }
-        )
-        found.append(result)
+        found.append(map_tmdb_show(show))
     return found
 
 

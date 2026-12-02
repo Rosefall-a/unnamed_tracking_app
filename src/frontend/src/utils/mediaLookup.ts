@@ -50,7 +50,8 @@ export function makeOffer(
 
 // The search result someone picked, found again in a fuller search: by the
 // provider's own id first, then by title and year, so two titles with the same
-// name ("Extinction" 2015 and 2018) are never mixed up.
+// name ("Extinction" 2015 and 2018) are never mixed up. Nothing at all is
+// better than a near match: it would save another title's details.
 export function pickResult<
   T extends { providerId: string; title: string; year: string | null },
 >(
@@ -64,9 +65,7 @@ export function pickResult<
     results.find(
       (r) =>
         r.title === wanted.title && (!wanted.year || r.year === wanted.year),
-    ) ??
-    results.find((r) => r.title === wanted.title) ??
-    results[0]
+    )
   );
 }
 

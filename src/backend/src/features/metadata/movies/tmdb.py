@@ -43,6 +43,43 @@ class TMDBClient:
     def _details(self, movie_id: int) -> dict[str, Any]:
         return self._get(f"/movie/{movie_id}", {"append_to_response": "credits"})
 
+    @staticmethod
+    def movie_fields(
+        movie_id: Any, details: dict[str, Any], candidate: dict[str, Any]
+    ) -> dict[str, Any]:
+        crew = (details.get("credits") or {}).get("crew") or []
+        director = next((c["name"] for c in crew if c.get("job") == "Director"), None)
+        writer = next(
+            (c["name"] for c in crew if c.get("job") in ("Writer", "Screenplay")), None
+        )
+        poster_path = details.get("poster_path") or candidate.get("poster_path")
+        backdrop_path = details.get("backdrop_path") or candidate.get("backdrop_path")
+        return {
+            "id": movie_id,
+            "title": details.get("title") or candidate.get("title"),
+            "overview": details.get("overview") or candidate.get("overview"),
+            "release_date": details.get("release_date") or candidate.get("release_date"),
+            "runtime_minutes": details.get("runtime"),
+            "director": director,
+            "writer": writer,
+            "studios": [
+                c["name"] for c in details.get("production_companies", []) if c.get("name")
+            ],
+            "countries": [
+                c["name"] for c in details.get("production_countries", []) if c.get("name")
+            ],
+            "languages": [
+                lang["english_name"]
+                for lang in details.get("spoken_languages", [])
+                if lang.get("english_name")
+            ],
+            "genres": [g["name"] for g in details.get("genres", []) if g.get("name")],
+            "poster_url": f"{_POSTER_BASE}{poster_path}" if poster_path else None,
+            "backdrop_url": f"{_BACKDROP_BASE}{backdrop_path}" if backdrop_path else None,
+            "vote_average": details.get("vote_average") or candidate.get("vote_average"),
+            "url": f"https://www.themoviedb.org/movie/{movie_id}",
+        }
+
     def search(
         self, query: str, limit: int = 8, year: int | None = None, light: bool = False
     ) -> list[dict[str, Any]]:
@@ -64,45 +101,60 @@ class TMDBClient:
             except TMDBError:
                 details = candidate
 
-            crew = (details.get("credits") or {}).get("crew") or []
-            director = next((c["name"] for c in crew if c.get("job") == "Director"), None)
-            writer = next(
-                (c["name"] for c in crew if c.get("job") in ("Writer", "Screenplay")), None
-            )
-            poster_path = details.get("poster_path") or candidate.get("poster_path")
-            backdrop_path = details.get("backdrop_path") or candidate.get("backdrop_path")
-
-            results.append(
-                {
-                    "id": movie_id,
-                    "title": details.get("title") or candidate.get("title"),
-                    "overview": details.get("overview") or candidate.get("overview"),
-                    "release_date": details.get("release_date") or candidate.get("release_date"),
-                    "runtime_minutes": details.get("runtime"),
-                    "director": director,
-                    "writer": writer,
-                    "studios": [
-                        c["name"] for c in details.get("production_companies", []) if c.get("name")
-                    ],
-                    "countries": [
-                        c["name"] for c in details.get("production_countries", []) if c.get("name")
-                    ],
-                    "languages": [
-                        lang["english_name"]
-                        for lang in details.get("spoken_languages", [])
-                        if lang.get("english_name")
-                    ],
-                    "genres": [g["name"] for g in details.get("genres", []) if g.get("name")],
-                    "poster_url": f"{_POSTER_BASE}{poster_path}" if poster_path else None,
-                    "backdrop_url": f"{_BACKDROP_BASE}{backdrop_path}" if backdrop_path else None,
-                    "vote_average": details.get("vote_average") or candidate.get("vote_average"),
-                    "url": f"https://www.themoviedb.org/movie/{movie_id}",
-                }
-            )
+            results.append(self.movie_fields(movie_id, details, candidate))
         return results
 
     def _tv_details(self, tv_id: int) -> dict[str, Any]:
         return self._get(f"/tv/{tv_id}", {})
+
+    @staticmethod
+    def show_fields(
+        tv_id: Any, details: dict[str, Any], candidate: dict[str, Any]
+    ) -> dict[str, Any]:
+        creators = [c["name"] for c in details.get("created_by", []) if c.get("name")]
+        episode_run_times = details.get("episode_run_time") or []
+        poster_path = details.get("poster_path") or candidate.get("poster_path")
+        backdrop_path = details.get("backdrop_path") or candidate.get("backdrop_path")
+        seasons = [
+            {
+                "season_number": s.get("season_number"),
+                "name": s.get("name"),
+                "episode_count": s.get("episode_count"),
+                "air_date": s.get("air_date") or None,
+                "poster_url": f"{_POSTER_BASE}{s['poster_path']}"
+                if s.get("poster_path")
+                else None,
+            }
+            for s in details.get("seasons", [])
+            if s.get("season_number") is not None and s.get("season_number") > 0
+        ]
+        return {
+            "id": tv_id,
+            "title": details.get("name") or candidate.get("name"),
+            "overview": details.get("overview") or candidate.get("overview"),
+            "first_air_date": details.get("first_air_date")
+            or candidate.get("first_air_date"),
+            "episode_runtime_minutes": episode_run_times[0] if episode_run_times else None,
+            "creators": creators,
+            "studios": [
+                c["name"] for c in details.get("production_companies", []) if c.get("name")
+            ],
+            "countries": [
+                c["name"] for c in details.get("production_countries", []) if c.get("name")
+            ]
+            or (details.get("origin_country") or []),
+            "languages": [
+                lang["english_name"]
+                for lang in details.get("spoken_languages", [])
+                if lang.get("english_name")
+            ],
+            "genres": [g["name"] for g in details.get("genres", []) if g.get("name")],
+            "poster_url": f"{_POSTER_BASE}{poster_path}" if poster_path else None,
+            "backdrop_url": f"{_BACKDROP_BASE}{backdrop_path}" if backdrop_path else None,
+            "vote_average": details.get("vote_average") or candidate.get("vote_average"),
+            "seasons": seasons,
+            "url": f"https://www.themoviedb.org/tv/{tv_id}",
+        }
 
     def search_tv(
         self, query: str, limit: int = 8, year: int | None = None, light: bool = False
@@ -128,54 +180,22 @@ class TMDBClient:
             except TMDBError:
                 details = candidate
 
-            creators = [c["name"] for c in details.get("created_by", []) if c.get("name")]
-            episode_run_times = details.get("episode_run_time") or []
-            poster_path = details.get("poster_path") or candidate.get("poster_path")
-            backdrop_path = details.get("backdrop_path") or candidate.get("backdrop_path")
-            seasons = [
-                {
-                    "season_number": s.get("season_number"),
-                    "name": s.get("name"),
-                    "episode_count": s.get("episode_count"),
-                    "air_date": s.get("air_date") or None,
-                    "poster_url": f"{_POSTER_BASE}{s['poster_path']}"
-                    if s.get("poster_path")
-                    else None,
-                }
-                for s in details.get("seasons", [])
-                if s.get("season_number") is not None and s.get("season_number") > 0
-            ]
-
-            results.append(
-                {
-                    "id": tv_id,
-                    "title": details.get("name") or candidate.get("name"),
-                    "overview": details.get("overview") or candidate.get("overview"),
-                    "first_air_date": details.get("first_air_date")
-                    or candidate.get("first_air_date"),
-                    "episode_runtime_minutes": episode_run_times[0] if episode_run_times else None,
-                    "creators": creators,
-                    "studios": [
-                        c["name"] for c in details.get("production_companies", []) if c.get("name")
-                    ],
-                    "countries": [
-                        c["name"] for c in details.get("production_countries", []) if c.get("name")
-                    ]
-                    or (details.get("origin_country") or []),
-                    "languages": [
-                        lang["english_name"]
-                        for lang in details.get("spoken_languages", [])
-                        if lang.get("english_name")
-                    ],
-                    "genres": [g["name"] for g in details.get("genres", []) if g.get("name")],
-                    "poster_url": f"{_POSTER_BASE}{poster_path}" if poster_path else None,
-                    "backdrop_url": f"{_BACKDROP_BASE}{backdrop_path}" if backdrop_path else None,
-                    "vote_average": details.get("vote_average") or candidate.get("vote_average"),
-                    "seasons": seasons,
-                    "url": f"https://www.themoviedb.org/tv/{tv_id}",
-                }
-            )
+            results.append(self.show_fields(tv_id, details, candidate))
         return results
+
+    def movie(self, movie_id: int) -> dict[str, Any]:
+        details = self._details(movie_id)
+        return self.movie_fields(movie_id, details, details)
+
+    def show(self, tv_id: int) -> dict[str, Any]:
+        """One show with its seasons, and its ids at TheTVDB and IMDb."""
+        details = self._get(f"/tv/{tv_id}", {"append_to_response": "external_ids"})
+        ids = details.get("external_ids") or {}
+        return {
+            **self.show_fields(tv_id, details, details),
+            "tvdb_id": ids.get("tvdb_id"),
+            "imdb_id": ids.get("imdb_id"),
+        }
 
     def find_movie_id(self, title: str) -> int | None:
         """Best-match movie id for a title — the first step for both

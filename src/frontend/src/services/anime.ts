@@ -218,6 +218,7 @@ const api = createMediaApi<BackendAnime, Anime, AnimeInput>({
 });
 export const fetchAnimePage = api.fetchPage;
 export const fetchAnime = api.fetchAll;
+export const fetchOwnedAnime = api.fetchOwned;
 export const getAnime = api.get;
 export const createAnime = api.create;
 export const updateAnime = api.update;
@@ -247,6 +248,10 @@ function seasonInputToBody(input: SeasonInput): Record<string, unknown> {
 }
 
 export interface AnimeInput {
+  // only sent when a new title is made; left out, they stay as they are
+  titleEnglish?: string | null;
+  titleRomaji?: string | null;
+  titleNative?: string | null;
   title: string;
   description?: string | null;
   firstAirDate?: string | null;
@@ -365,6 +370,9 @@ function inputToBody(input: AnimeInput): Record<string, unknown> {
     linked_tv_show_id: input.linkedTvShowId ?? null,
     linked_movie_id: input.linkedMovieId ?? null,
   };
+  if (input.titleEnglish) body.title_english = input.titleEnglish;
+  if (input.titleRomaji) body.title_romaji = input.titleRomaji;
+  if (input.titleNative) body.title_native = input.titleNative;
   if (input.airingIntervalDays !== undefined)
     body.airing_interval_days = input.airingIntervalDays;
   if (input.status) body.status = denormalizeStatus(input.status);
@@ -513,6 +521,9 @@ export async function deleteSeason(
 // AniList nor Jikan returns a season breakdown, so a new anime always
 // gets the backend's auto-created default season instead.
 export interface AnimeMetadataResult {
+  titleEnglish: string | null;
+  titleRomaji: string | null;
+  titleNative: string | null;
   provider: string;
   providerId: string;
   title: string;
@@ -542,7 +553,10 @@ export interface AnimeMetadataSearchResponse {
   results: AnimeMetadataResult[];
 }
 
-interface BackendAnimeMetadataResult {
+export interface BackendAnimeMetadataResult {
+  title_english?: string | null;
+  title_romaji?: string | null;
+  title_native?: string | null;
   provider: string;
   provider_id: string;
   title: string;
@@ -569,10 +583,13 @@ interface BackendAnimeMetadataSearchResponse {
   results: BackendAnimeMetadataResult[];
 }
 
-function mapBackendAnimeMetadataResult(
+export function mapBackendAnimeMetadataResult(
   r: BackendAnimeMetadataResult,
 ): AnimeMetadataResult {
   return {
+    titleEnglish: r.title_english ?? null,
+    titleRomaji: r.title_romaji ?? null,
+    titleNative: r.title_native ?? null,
     provider: r.provider,
     providerId: r.provider_id,
     title: r.title,

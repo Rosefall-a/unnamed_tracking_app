@@ -64,31 +64,35 @@ class ProviderSpec:
     run: ProviderRun
 
 
+def map_tmdb_movie(movie: dict[str, Any]) -> dict[str, Any]:
+    result = _blank_result("TMDB", str(movie.get("id", "")), movie.get("title", ""))
+    result.update(
+        {
+            "description": movie.get("overview"),
+            "release_date": movie.get("release_date") or None,
+            "year": (movie.get("release_date") or "")[:4] or None,
+            "runtime_minutes": movie.get("runtime_minutes"),
+            "director": movie.get("director"),
+            "writer": movie.get("writer"),
+            "studios": movie.get("studios") or [],
+            "countries": movie.get("countries") or [],
+            "languages": movie.get("languages") or [],
+            "genres": movie.get("genres") or [],
+            "poster_url": movie.get("poster_url"),
+            "backdrop_url": movie.get("backdrop_url"),
+            "tmdb_score": movie.get("vote_average"),
+            "url": movie.get("url"),
+        }
+    )
+    return result
+
+
 def _run_tmdb(query: str, limit: int, ctx: ProviderContext) -> list[dict[str, Any]]:
     assert ctx.tmdb_api_key  # guarded by `available`
     client = TMDBClient(api_key=ctx.tmdb_api_key)
     found: list[dict[str, Any]] = []
     for movie in client.search(query, limit=limit, year=ctx.year, light=ctx.light):
-        result = _blank_result("TMDB", str(movie.get("id", "")), movie.get("title", ""))
-        result.update(
-            {
-                "description": movie.get("overview"),
-                "release_date": movie.get("release_date") or None,
-                "year": (movie.get("release_date") or "")[:4] or None,
-                "runtime_minutes": movie.get("runtime_minutes"),
-                "director": movie.get("director"),
-                "writer": movie.get("writer"),
-                "studios": movie.get("studios") or [],
-                "countries": movie.get("countries") or [],
-                "languages": movie.get("languages") or [],
-                "genres": movie.get("genres") or [],
-                "poster_url": movie.get("poster_url"),
-                "backdrop_url": movie.get("backdrop_url"),
-                "tmdb_score": movie.get("vote_average"),
-                "url": movie.get("url"),
-            }
-        )
-        found.append(result)
+        found.append(map_tmdb_movie(movie))
     return found
 
 

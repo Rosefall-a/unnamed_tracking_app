@@ -6,6 +6,8 @@ from typing import Any
 
 import requests
 
+from src.features.metadata.rate_limit import throttle
+
 _BASE_URL = "https://api.tvmaze.com"
 _TAG_RE = re.compile(r"<[^>]+>")
 
@@ -64,6 +66,24 @@ class TVMazeClient:
                 }
             )
         return sorted(seasons, key=lambda x: x["season_number"])
+
+    def find_id(self, *, tvdb_id: Any = None, imdb_id: Any = None) -> str | None:
+        """TVmaze's id for a show known elsewhere; None when it has no such show
+        or cannot be asked. Nothing depends on it, so it never fails a caller."""
+        for name, value in (("thetvdb", tvdb_id), ("imdb", imdb_id)):
+            if not value:
+                continue
+            # TVmaze allows 20 calls per 10 seconds, shared by everything here
+            throttle("tvmaze-lookup", 0.6)
+            try:
+                response = self.session.get(
+                    f"{_BASE_URL}/lookup/shows", params={name: str(value)}, timeout=10
+                )
+                if response.status_code == 200 and (found := response.json().get("id")):
+                    return str(found)
+            except (requests.RequestException, ValueError):
+                continue
+        return None
 
     def search(self, query: str, limit: int = 8) -> list[dict[str, Any]]:
         if not query.strip():
