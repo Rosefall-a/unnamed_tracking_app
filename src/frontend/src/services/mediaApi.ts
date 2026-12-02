@@ -8,6 +8,8 @@ import { failedRequest } from "./apiError";
 import type { EntityCache } from "../utils/entityCache";
 import type { PaginatedResponse } from "../types/pagination";
 import type { LibraryFilters } from "../utils/libraryFilters";
+import type { OwnedTitle } from "../utils/ownedTitles";
+import { statusBucketLabel } from "../utils/mediaStatus";
 
 export async function handle<T>(
   response: Response,
@@ -130,6 +132,16 @@ export function createMediaApi<
     return all;
   }
 
+  // every title you have, a few fields each, to mark search results with
+  async function fetchOwned(): Promise<OwnedTitle[]> {
+    const response = await fetch(`${base}/owned`, { credentials: "include" });
+    const rows = await handle<OwnedTitle[]>(response, `check your ${plural}`);
+    return rows.map((r) => ({
+      ...r,
+      status: statusBucketLabel(r.status.toLowerCase().replace(/_/g, " ")),
+    }));
+  }
+
   async function get(id: string): Promise<Entity> {
     const response = await fetch(`${base}/get/${id}`, {
       credentials: "include",
@@ -137,13 +149,17 @@ export function createMediaApi<
     return map(await handle<Raw>(response, `fetch ${noun} ${id}`));
   }
 
-  async function create(input: Input): Promise<Entity> {
-    const response = await fetch(`${base}/create`, {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(toBody(input)),
-    });
+  // `quick` (Bulk add): save it without asking the providers anything more
+  async function create(input: Input, quick = false): Promise<Entity> {
+    const response = await fetch(
+      `${base}/create${quick ? "?quick=true" : ""}`,
+      {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(toBody(input)),
+      },
+    );
     const created = map(await handle<Raw>(response, `create ${noun}`));
     cache.noteChange(created.id);
     return created;
@@ -227,6 +243,7 @@ export function createMediaApi<
     changes,
     fetchPage,
     fetchAll,
+    fetchOwned,
     get,
     create,
     update,

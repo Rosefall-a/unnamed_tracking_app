@@ -13,6 +13,16 @@ import GameCard from "../components/GameCard.vue";
 import CheckIcon from "../components/CheckIcon.vue";
 import GameFormModal from "../components/GameFormModal.vue";
 import GameQuickAdd from "../components/GameQuickAdd.vue";
+import GameBulkAdd from "../components/GameBulkAdd.vue";
+import AddButton from "../components/AddButton.vue";
+import { pendingCount, registerBulkAdd } from "../state/bulkAdd";
+import {
+  createGameFromResult,
+  saveListedCover,
+  steamIds,
+  type GameResult,
+} from "../utils/gameQuickCreate";
+import type { OwnedTitle } from "../utils/ownedTitles";
 import GameQuickEdit from "../components/GameQuickEdit.vue";
 import BulkEditModal from "../components/BulkEditModal.vue";
 import RandomGamePicker from "../components/RandomGamePicker.vue";
@@ -29,6 +39,8 @@ import {
   applyAchievementSummary,
   refreshGameMetadata,
   setGameCollections,
+  patchGame,
+  fetchGame,
 } from "../services/games";
 import { bulkDeleteGames } from "../services/gameBulk";
 import {
@@ -1008,6 +1020,7 @@ function anyModalOpen(): boolean {
   return (
     showFormModal.value ||
     showQuickAdd.value ||
+    showBulkAdd.value ||
     !!quickEditGame.value ||
     !!deletingGame.value ||
     showBulkEditModal.value ||
@@ -1133,6 +1146,73 @@ async function onQuickAdded(game: Game, taskId: string) {
     outcome.bannerAdded ? "Details and banner saved" : "Details saved",
   );
   completeTask(taskId, `${game.title} is ready`);
+}
+
+// ---- bulk add ----
+const showBulkAdd = ref(false);
+async function ownedGames(): Promise<OwnedTitle[]> {
+  return (await fetchGames()).map((g) => ({
+    id: g.id,
+    titles: [g.title],
+    year: g.releaseDate?.slice(0, 4) ?? null,
+    status: g.status.charAt(0).toUpperCase() + g.status.slice(1),
+    score: g.ratingOverall,
+    ids: steamIds(g),
+  }));
+}
+// the whole list is read once after a burst of adds, not after every game
+let bulkReload: ReturnType<typeof setTimeout> | null = null;
+function reloadSoon() {
+  if (bulkReload) clearTimeout(bulkReload);
+  bulkReload = setTimeout(() => void loadGames(), 1500);
+}
+// details and artwork are read one game at a time, behind the adding
+let detailsQueue: Promise<unknown> = Promise.resolve();
+registerBulkAdd("game", {
+  create: async (result, values) => {
+    const picked = result as unknown as GameResult;
+    const game = await createGameFromResult(picked, {
+      status: values.status as GameStatus,
+      platform: "",
+      rating: values.score,
+    });
+    await saveListedCover(game.id, picked);
+    reloadSoon();
+    const later = detailsQueue.then(async () => {
+      // read again first: a score or status set meanwhile makes the first copy
+      // out of date, and the server turns that down
+      let outcome = await refreshGameMetadata(
+        (await fetchGame(game.id)) ?? game,
+      );
+      if (outcome.status === "error")
+        outcome = await refreshGameMetadata((await fetchGame(game.id)) ?? game);
+      reloadSoon();
+      return outcome.status === "error"
+        ? "Added, but its details could not be read."
+        : null;
+    });
+    detailsQueue = later.catch(() => undefined);
+    return { id: game.id, later };
+  },
+  update: async (id, change) => {
+    await patchGame(id, {
+      ...(change.status !== undefined && {
+        status: change.status as GameStatus,
+      }),
+      ...(change.score !== undefined && { ratingOverall: change.score }),
+    });
+    reloadSoon();
+  },
+  remove: async (id) => {
+    await deleteGame(id);
+    games.value = games.value.filter((g) => g.id !== id);
+  },
+  owned: ownedGames,
+});
+function editFromBulk(id: string) {
+  const game = games.value.find((g) => g.id === id);
+  if (game) openEditModal(game);
+  else void router.push(`/games/${id}`);
 }
 
 // a game no provider knows: the full form
@@ -1737,9 +1817,12 @@ function cardsInRow(rowIndex: number): Game[] {
           >
             Random
           </button>
-          <button type="button" class="add-btn" @click="openAddModal">
-            + Add Game
-          </button>
+          <AddButton
+            label="+ Add Game"
+            :pending="pendingCount('game')"
+            @add="openAddModal"
+            @bulk="showBulkAdd = true"
+          />
         </div>
       </div>
 
@@ -2753,6 +2836,13 @@ function cardsInRow(rowIndex: number): Game[] {
       <!-- the page content is its own layer, so its windows go to the top of
            the page or the page's header bar would cover them -->
       <Teleport to="body">
+        <GameBulkAdd
+          v-if="showBulkAdd"
+          :owned="ownedGames"
+          :paused="!!quickEditGame || showFormModal"
+          @close="showBulkAdd = false"
+          @edit="editFromBulk"
+        />
         <GameQuickAdd
           v-if="showQuickAdd"
           @close="showQuickAdd = false"
@@ -2923,18 +3013,6 @@ function cardsInRow(rowIndex: number): Game[] {
 .head-actions {
   display: flex;
   gap: 8px;
-}
-.add-btn {
-  background: var(--accent);
-  border: none;
-  color: var(--ui-on-accent);
-  border-radius: 8px;
-  padding: 0 18px;
-  height: 38px;
-  font-family: inherit;
-  font-size: 0.85rem;
-  font-weight: 700;
-  cursor: pointer;
 }
 .select-btn {
   background: var(--surface);

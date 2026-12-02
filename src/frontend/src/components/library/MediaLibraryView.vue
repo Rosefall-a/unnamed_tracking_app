@@ -16,6 +16,11 @@ import { useRoute, useRouter } from "vue-router";
 import CheckIcon from "../CheckIcon.vue";
 import MediaTopBar from "../MediaTopBar.vue";
 import QuickAddDialog from "./QuickAddDialog.vue";
+import BulkAddDialog from "./BulkAddDialog.vue";
+import AddButton from "../AddButton.vue";
+import { pendingCount, registerBulkAdd } from "../../state/bulkAdd";
+import type { OwnedTitle } from "../../utils/ownedTitles";
+import type { BrowseFilters, BrowsePage } from "../../services/browse";
 import SegmentedTabs from "../SegmentedTabs.vue";
 import type { SegmentOption } from "../SegmentedTabs.vue";
 import { preferences } from "../../state/preferences";
@@ -86,6 +91,18 @@ export interface SearchResultVM {
   releaseYear: string | null;
   // the provider's own id, so adding it saves exactly this title
   providerId?: string | null;
+  // the same title at the providers ("mal:5114"), to tell if you have it
+  ids?: string[];
+  // TMDB's id, when it was browsed there, so exactly it is read for details
+  tmdbId?: string | null;
+  // "TV", "Movie", "OVA"
+  type?: string | null;
+}
+
+// a title that was just made, and anything worth checking about it
+export interface CreatedTitle {
+  id: string;
+  note: string | null;
 }
 
 export interface QuickAddForm {
@@ -95,6 +112,10 @@ export interface QuickAddForm {
   score: number | null;
   startDate: string | null;
   endDate: string | null;
+  // ask the providers nothing more while saving (Bulk add)
+  quick?: boolean;
+  // mark every episode of every season watched (Bulk add, as Completed)
+  finishSeasons?: boolean;
 }
 
 export interface EditForm {
@@ -130,7 +151,20 @@ const props = defineProps<{
   createFromResult: (
     result: SearchResultVM,
     form: QuickAddForm,
+  ) => Promise<CreatedTitle>;
+  // for Bulk add: what you have, more about a result, and changing or removing
+  // a title that may not be among the loaded ones
+  owned: () => Promise<OwnedTitle[]>;
+  browse: (
+    filters: BrowseFilters,
+    cursor: number,
+  ) => Promise<BrowsePage<SearchResultVM>>;
+  resultDetails: (result: SearchResultVM) => Promise<[string, string][]>;
+  updateTitle: (
+    id: string,
+    change: { status?: string; score?: number | null },
   ) => Promise<void>;
+  removeTitle: (id: string) => Promise<void>;
 }>();
 
 const emit = defineEmits<{
@@ -879,6 +913,62 @@ async function saveQuickAdd(result: SearchResultVM) {
   }
 }
 
+// ---- bulk add ----
+const bulkAddOpen = ref(false);
+type BulkVM = SearchResultVM & { key: string };
+const withKey = (r: SearchResultVM): BulkVM => ({
+  ...r,
+  key: r.providerId || `${r.title}|${r.releaseYear ?? ""}`,
+});
+async function bulkSearch(query: string) {
+  const { results, providerErrors } = await props.search(query);
+  const seen = new Set<string>();
+  return {
+    results: results
+      .map(withKey)
+      .filter((r) => !seen.has(r.key) && seen.add(r.key)),
+    providerErrors,
+  };
+}
+async function bulkBrowse(filters: BrowseFilters, cursor: number) {
+  const page = await props.browse(filters, cursor);
+  return { ...page, results: page.results.map(withKey) };
+}
+registerBulkAdd(props.kind, {
+  create: async (result, values) => {
+    const picked = result as BulkVM;
+    const completed = values.status === "completed";
+    return await props.createFromResult(picked, {
+      status: bucketToReal(values.status),
+      score: values.score,
+      watched: completed ? (picked.episodeTotal ?? 0) : 0,
+      seen: completed,
+      startDate: null,
+      endDate: null,
+      finishSeasons: completed,
+      quick: true,
+    });
+  },
+  update: (id, change) =>
+    props.updateTitle(id, {
+      ...(change.status !== undefined && {
+        status: bucketToReal(change.status),
+      }),
+      ...(change.score !== undefined && { score: change.score }),
+    }),
+  remove: (id) => props.removeTitle(id),
+  owned: () => props.owned(),
+});
+// the light edit when the title is loaded here, its own page when it is not
+function editFromBulk(id: string) {
+  const loaded = props.items.find((i) => i.id === id);
+  if (loaded) openEdit(loaded);
+  else {
+    bulkAddOpen.value = false;
+    void router.push(props.detailRoute(id));
+  }
+}
+
 defineExpose({ openQuickAdd });
 </script>
 
@@ -916,14 +1006,13 @@ defineExpose({ openQuickAdd });
           >
             {{ selectMode ? "Done" : "Select" }}
           </button>
-          <button
-            type="button"
-            class="add-btn"
+          <AddButton
+            :label="addLabel"
             :disabled="selectMode"
-            @click="openQuickAdd"
-          >
-            {{ addLabel }}
-          </button>
+            :pending="pendingCount(kind)"
+            @add="openQuickAdd"
+            @bulk="bulkAddOpen = true"
+          />
           <slot name="actions"></slot>
         </div>
       </div>
@@ -1724,6 +1813,31 @@ defineExpose({ openQuickAdd });
       </div>
     </div>
 
+    <!-- before the edit windows, so they open on top of it -->
+    <BulkAddDialog
+      v-if="bulkAddOpen"
+      :kind="kind"
+      :noun="kind === 'movie' ? 'movies' : kind === 'tv' ? 'TV shows' : 'anime'"
+      :statuses="STATUSES"
+      :default-status="addStatus()"
+      :search="bulkSearch"
+      :browse="bulkBrowse"
+      :details="resultDetails"
+      :owned="owned"
+      :paused="editOpen || !!fullEditId"
+      @close="bulkAddOpen = false"
+      @edit="editFromBulk"
+    >
+      <template #meta="{ result }">
+        <span v-if="result.episodeTotal"
+          >{{ result.episodeTotal }} episode{{
+            result.episodeTotal === 1 ? "" : "s"
+          }}</span
+        >
+        <span v-if="result.type">{{ result.type }}</span>
+      </template>
+    </BulkAddDialog>
+
     <!-- ===== Light edit: the same dialog as quick add, opened on the title ===== -->
     <QuickAddDialog
       v-if="editOpen && editInitial"
@@ -1927,22 +2041,6 @@ defineExpose({ openQuickAdd });
   color: var(--text-faint);
   font-size: 0.85rem;
   margin-top: 4px;
-}
-.add-btn {
-  background: var(--accent);
-  border: none;
-  color: var(--ui-on-accent);
-  border-radius: 8px;
-  padding: 0 18px;
-  height: 38px;
-  font-family: inherit;
-  font-size: 0.85rem;
-  font-weight: 700;
-  cursor: pointer;
-}
-.add-btn:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
 }
 .select-btn {
   background: var(--surface);

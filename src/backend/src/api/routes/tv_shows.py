@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.routes.media_common import (
     library_page,
+    owned_titles,
     empty_trash,
     purge_row,
     library_statuses,
@@ -26,7 +27,7 @@ from src.api.routes.media_common import (
     title_search,
     trash_listing,
 )
-from src.api.schemas.pagination import PaginatedResponse
+from src.api.schemas.pagination import OwnedTitle, PaginatedResponse
 from src.api.schemas.tv_show import (
     EpisodesBulkWatched,
     EpisodeUpdate,
@@ -278,6 +279,22 @@ async def list_shows(
 
 
 _FIRST_CHECK_WAIT_SECONDS = 8
+
+
+@router.get("/owned", response_model=list[OwnedTitle])
+async def list_owned_shows(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> list[OwnedTitle]:
+    """What the user already has, for marking search results."""
+    return await owned_titles(
+        db,
+        TVShow,
+        current_user.id,
+        title_columns=[TVShow.title],
+        year_column=TVShow.first_air_date,
+        id_columns={"tvmaze": TVShow.external_id},
+    )
 
 
 @router.get("/get/{show_id}", response_model=TVShowRead)

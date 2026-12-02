@@ -7,31 +7,20 @@ import { ref } from "vue";
 import { preferences } from "../state/preferences";
 import GameArtSection from "./GameArtSection.vue";
 import QuickAddDialog from "./library/QuickAddDialog.vue";
-import type { QuickAddResult } from "./library/QuickAddDialog.vue";
+import { attachGameAssetFromUrl } from "../services/games";
 import {
-  attachGameAssetFromUrl,
-  createGame,
-  rankMetadataResults,
-  searchGameMetadata,
-} from "../services/games";
+  createGameFromResult,
+  saveListedCover,
+  searchGamesToAdd,
+} from "../utils/gameQuickCreate";
+import type { GameResult } from "../utils/gameQuickCreate";
 import {
   addFeedItem,
   errorTask,
   startTask,
   updateTask,
 } from "../state/taskProgress";
-import type { Game, GameLink, GameStatus } from "../types/game";
-
-interface GameResult extends QuickAddResult {
-  provider: string;
-  providerId: string;
-  releaseDate: string | null;
-  developer: string | null;
-  publisher: string | null;
-  series: string | null;
-  tags: string[];
-  links: GameLink[];
-}
+import type { Game, GameStatus } from "../types/game";
 
 const emit = defineEmits<{
   close: [];
@@ -62,67 +51,6 @@ const pickedBanner = ref<string | null>(null);
 const saving = ref(false);
 const error = ref<string | null>(null);
 
-const steamImages = "https://cdn.akamai.steamstatic.com/steam/apps";
-
-// the list is a quick search: names, years and (for Steam) the cover Steam shows
-async function search(query: string) {
-  const response = await searchGameMetadata(query, {
-    includeImages: false,
-    light: true,
-  });
-  const ranked = rankMetadataResults(
-    response.results.filter((r) => r.provider !== "SteamGridDB"),
-    query,
-  );
-  return {
-    results: ranked.map((r): GameResult => ({
-      title: r.title,
-      // Steam has no tall cover for some games, so its wide header sits behind it
-      poster:
-        r.provider === "Steam"
-          ? `${steamImages}/${r.provider_id}/library_600x900.jpg`
-          : r.key_art_url,
-      fallbackPosters: [
-        ...(r.provider === "Steam" && r.key_art_url ? [r.key_art_url] : []),
-        ...(r.provider === "Steam"
-          ? [`${steamImages}/${r.provider_id}/header.jpg`]
-          : []),
-      ],
-      description: r.description,
-      releaseYear: r.release_date?.slice(0, 4) ?? null,
-      provider: r.provider,
-      providerId: r.provider_id,
-      releaseDate: r.release_date,
-      developer: r.developer,
-      publisher: r.publisher,
-      series: r.series,
-      tags: r.tags,
-      links: r.links,
-    })),
-    providerErrors: response.provider_errors ?? [],
-  };
-}
-
-// The cover the list showed is saved at once, so the game has one the moment it
-// appears; the full lookup afterwards adds the banner and the rest. The first
-// address that works is kept (Steam has no tall cover for some games).
-async function saveListedCover(gameId: string, result: GameResult) {
-  const urls = [
-    pickedCover.value,
-    result.poster,
-    ...(result.fallbackPosters ?? []),
-  ];
-  for (const url of urls) {
-    if (!url) continue;
-    try {
-      await attachGameAssetFromUrl(gameId, "key_art", url);
-      return;
-    } catch {
-      // try the next one
-    }
-  }
-}
-
 async function add(result: GameResult) {
   saving.value = true;
   error.value = null;
@@ -130,53 +58,14 @@ async function add(result: GameResult) {
   // gone: adding, the cover, then the details and banner
   const taskId = startTask(`Adding ${result.title}`, 4);
   try {
-    const created = await createGame({
-      title: result.title,
-      folderLocation:
-        result.title
-          .trim()
-          .replace(/[^A-Za-z0-9_-]+/g, "-")
-          .replace(/^-+|-+$/g, "") || "game",
+    const created = await createGameFromResult(result, {
       status: status.value,
-      // what the list already showed, so the game is not bare while the
-      // artwork and the rest are read
-      description: result.description,
-      developer: result.developer,
-      publisher: result.publisher,
-      series: result.series,
-      parentGameId: null,
-      relationshipType: null,
-      releaseDate: result.releaseDate,
-      dateAdded: null,
-      completionDate: null,
-      source: result.provider,
-      platform: platform.value.trim() || null,
-      ageRating: null,
-      timeToBeatHours: null,
-      region: null,
-      language: null,
-      achievementsProvider: null,
-      ratingOverall: rating.value,
-      ratingStory: null,
-      ratingGameplay: null,
-      ratingSound: null,
-      tags: result.tags,
-      features: [],
-      links: result.links,
-      ownership: {
-        format: null,
-        purchaseDate: null,
-        price: null,
-        priceCurrency: null,
-        condition: null,
-      },
-      favorite: false,
-      collections: [],
-      profilesEnabled: false,
+      platform: platform.value,
+      rating: rating.value,
     });
     updateTask(taskId, 1);
     addFeedItem(taskId, "Added to your library");
-    await saveListedCover(created.id, result);
+    await saveListedCover(created.id, result, pickedCover.value);
     updateTask(taskId, 2);
     addFeedItem(taskId, "Cover saved");
     if (pickedBanner.value) {
@@ -200,7 +89,7 @@ async function add(result: GameResult) {
   <QuickAddDialog
     title="Add Game"
     section-label="Your game"
-    :search="search"
+    :search="searchGamesToAdd"
     :saving="saving"
     :error="error"
     @close="emit('close')"

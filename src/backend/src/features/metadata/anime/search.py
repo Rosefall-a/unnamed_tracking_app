@@ -29,6 +29,10 @@ def _blank_result(provider: str, provider_id: str, title: str) -> dict[str, Any]
         "provider": provider,
         "provider_id": provider_id,
         "title": title,
+        # every spelling the provider has, so it is found under any of them
+        "title_english": None,
+        "title_romaji": None,
+        "title_native": None,
         "description": None,
         "first_air_date": None,
         "episode_runtime_minutes": None,
@@ -59,10 +63,13 @@ class ProviderSpec:
     run: ProviderRun
 
 
-def _map_anilist_entry(entry: dict[str, Any]) -> dict[str, Any]:
+def map_anilist_entry(entry: dict[str, Any]) -> dict[str, Any]:
     result = _blank_result("AniList", str(entry.get("id", "")), entry.get("title") or "")
     result.update(
         {
+            "title_english": entry.get("title_english"),
+            "title_romaji": entry.get("title_romaji"),
+            "title_native": entry.get("title_native"),
             "description": entry.get("overview"),
             "first_air_date": entry.get("release_date"),
             "episode_runtime_minutes": entry.get("episode_runtime_minutes"),
@@ -87,7 +94,7 @@ def _map_anilist_entry(entry: dict[str, Any]) -> dict[str, Any]:
 
 def _run_anilist(query: str, limit: int) -> list[dict[str, Any]]:
     client = AniListClient()
-    return [_map_anilist_entry(entry) for entry in client.search(query, limit=limit)]
+    return [map_anilist_entry(entry) for entry in client.search(query, limit=limit)]
 
 
 def get_anime_metadata_by_anilist_id(anilist_id: int) -> dict[str, Any] | None:
@@ -97,7 +104,7 @@ def get_anime_metadata_by_anilist_id(anilist_id: int) -> dict[str, Any] | None:
     which already carry AniList's real id and shouldn't depend on a fresh
     title search re-finding (and correctly matching) the same entry."""
     entry = AniListClient().get_by_id(anilist_id)
-    return _map_anilist_entry(entry) if entry else None
+    return map_anilist_entry(entry) if entry else None
 
 
 def _run_jikan(query: str, limit: int) -> list[dict[str, Any]]:

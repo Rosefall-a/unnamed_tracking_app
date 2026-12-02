@@ -12,19 +12,32 @@ import {
   deleteMovie,
   movieToInput,
   searchMovieMetadata,
+  mapMovieResult,
   createMovie,
   movieChanges,
+  fetchOwnedMovies,
+  getMovie,
+} from "../services/movies";
+import type {
+  BackendMovieMetadataResult,
+  MovieMetadataResult,
 } from "../services/movies";
 import type { Movie, MovieStatus } from "../types/movie";
 import { localMediaImage } from "../utils/mediaImages";
 import { pickResult, titleWithYear } from "../utils/mediaLookup";
 import { formatDuration, progressPercent } from "../utils/watchProgress";
+import {
+  browseDetails,
+  browseTitles,
+  type BrowseFilters,
+} from "../services/browse";
 import MediaLibraryView from "../components/library/MediaLibraryView.vue";
 import MovieFormModal from "../components/MovieFormModal.vue";
 import type {
   LibraryCardVM,
   SearchResultVM,
   QuickAddForm,
+  CreatedTitle,
   EditForm,
 } from "../components/library/MediaLibraryView.vue";
 
@@ -260,19 +273,62 @@ async function onBulkDelete(ids: string[]) {
   refreshMeta();
 }
 
+// the quick search's own copy of each result, for when the fuller search
+// cannot find that exact title again
+const quickResults = new Map<string, MovieMetadataResult>();
+
+function toResult(r: MovieMetadataResult): SearchResultVM {
+  return {
+    title: r.title,
+    poster: r.posterUrl,
+    description: r.description,
+    episodeTotal: null,
+    releaseYear: r.year,
+    providerId: r.providerId,
+  };
+}
+
+async function browse(filters: BrowseFilters, cursor: number) {
+  const page = await browseTitles<BackendMovieMetadataResult>(
+    "movie",
+    filters,
+    cursor,
+  );
+  const found = page.results.map(mapMovieResult);
+  for (const r of found) quickResults.set(r.providerId, r);
+  return {
+    ...page,
+    results: found.map((r) => ({ ...toResult(r), tmdbId: r.providerId })),
+  };
+}
+
+// Everything the providers have on exactly this result, or undefined when that
+// exact one is not found: never another title's details.
+async function fullResult(
+  result: SearchResultVM,
+): Promise<MovieMetadataResult | undefined> {
+  if (result.tmdbId)
+    return mapMovieResult(
+      await browseDetails<BackendMovieMetadataResult>("movie", result.tmdbId),
+    );
+  const { results } = await searchMovieMetadata(
+    titleWithYear(result.title, result.releaseYear),
+    8,
+  );
+  return pickResult(results, {
+    title: result.title,
+    year: result.releaseYear,
+    providerId: result.providerId,
+  });
+}
+
 async function search(
   query: string,
 ): Promise<{ results: SearchResultVM[]; providerErrors: string[] }> {
   const { results, providerErrors } = await searchMovieMetadata(query, 8, true);
+  for (const r of results) quickResults.set(r.providerId, r);
   return {
-    results: results.map((r) => ({
-      title: r.title,
-      poster: r.posterUrl,
-      description: r.description,
-      episodeTotal: null,
-      releaseYear: r.year,
-      providerId: r.providerId,
-    })),
+    results: results.map(toResult),
     providerErrors,
   };
 }
@@ -280,22 +336,15 @@ async function search(
 async function createFromResult(
   result: SearchResultVM,
   form: QuickAddForm,
-): Promise<void> {
-  // Re-run the search to recover the full metadata result behind this
-  // title (the normalized SearchResultVM only carries what the shared
-  // library view needs to render — the rest of the real fields still
-  // come straight from the same provider search).
-  // the full search for this exact title, found again by its id and year, so
-  // two films with the same name are never swapped
-  const { results } = await searchMovieMetadata(
-    titleWithYear(result.title, result.releaseYear),
-    8,
-  );
-  const match = pickResult(results, {
-    title: result.title,
-    year: result.releaseYear,
-    providerId: result.providerId,
-  });
+): Promise<CreatedTitle> {
+  let full: MovieMetadataResult | undefined;
+  try {
+    full = await fullResult(result);
+  } catch (e) {
+    // a browsed title already came with the basics, so it is saved with those
+    if (!result.tmdbId) throw e;
+  }
+  const match = full ?? quickResults.get(result.providerId ?? "");
   const created = await createMovie({
     title: result.title,
     description: match?.description ?? null,
@@ -316,6 +365,47 @@ async function createFromResult(
   });
   movies.value.push(created);
   refreshMeta();
+  return {
+    id: created.id,
+    note: full ? null : "Check details: only the basics were found.",
+  };
+}
+
+// what tells two titles with one name apart
+async function resultDetails(
+  result: SearchResultVM,
+): Promise<[string, string][]> {
+  const r = await fullResult(result);
+  if (!r) return [];
+  return (
+    [
+      ["Released", r.releaseDate],
+      ["Director", r.director],
+      ["Writer", r.writer],
+      ["Length", r.runtimeMinutes ? `${r.runtimeMinutes} min` : null],
+      ["Genres", r.genres.join(", ")],
+      ["Studios", r.studios.join(", ")],
+      ["Countries", r.countries.join(", ")],
+      ["Found on", r.provider],
+    ] as [string, string | null][]
+  ).filter((d): d is [string, string] => !!d[1]);
+}
+
+async function updateTitle(
+  id: string,
+  change: { status?: string; score?: number | null },
+): Promise<void> {
+  // read first: an update sends every field, so it has to start from the latest
+  const current = await getMovie(id);
+  replaceMovie(
+    await updateMovie(id, {
+      ...movieToInput(current),
+      ...(change.status !== undefined && {
+        status: change.status as MovieStatus,
+      }),
+      ...(change.score !== undefined && { ratingOverall: change.score }),
+    }),
+  );
 }
 
 function detailRoute(id: string): string {
@@ -336,6 +426,11 @@ function detailRoute(id: string): string {
     :detail-route="detailRoute"
     :search="search"
     :create-from-result="createFromResult"
+    :owned="fetchOwnedMovies"
+    :browse="browse"
+    :result-details="resultDetails"
+    :update-title="updateTitle"
+    :remove-title="(id) => onBulkDelete([id])"
     @filters-change="load"
     @load-more="loadMore"
     @toggle-favorite="onToggleFavorite"

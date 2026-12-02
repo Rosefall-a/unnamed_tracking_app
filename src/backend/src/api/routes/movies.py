@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.api.routes.media_extras import log_activity, status_change_detail
 from src.api.routes.media_common import (
     library_page,
+    owned_titles,
     empty_trash,
     purge_row,
     library_statuses,
@@ -21,7 +22,7 @@ from src.api.routes.media_common import (
     title_search,
     trash_listing,
 )
-from src.api.schemas.pagination import PaginatedResponse
+from src.api.schemas.pagination import OwnedTitle, PaginatedResponse
 from src.api.schemas.movie import MovieCreate, MovieRead, MovieUpdate
 from src.core.app_integrations import get_or_create_app_integration_settings
 from src.core.auth import get_current_user
@@ -207,6 +208,22 @@ async def list_movies(
             ),
             else_=0.0,
         ),
+    )
+
+
+@router.get("/owned", response_model=list[OwnedTitle])
+async def list_owned_movies(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> list[OwnedTitle]:
+    """What the user already has, for marking search results."""
+    return await owned_titles(
+        db,
+        Movie,
+        current_user.id,
+        title_columns=[Movie.title],
+        year_column=Movie.release_date,
+        id_columns={},
     )
 
 

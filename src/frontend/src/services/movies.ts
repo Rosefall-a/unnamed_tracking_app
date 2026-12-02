@@ -121,6 +121,7 @@ const api = createMediaApi<BackendMovie, Movie, MovieInput>({
 });
 export const fetchMoviesPage = api.fetchPage;
 export const fetchMovies = api.fetchAll;
+export const fetchOwnedMovies = api.fetchOwned;
 export const getMovie = api.get;
 export const createMovie = api.create;
 export const updateMovie = api.update;
@@ -271,7 +272,7 @@ export interface MovieMetadataSearchResponse {
   results: MovieMetadataResult[];
 }
 
-interface BackendMovieMetadataResult {
+export interface BackendMovieMetadataResult {
   provider: string;
   provider_id: string;
   title: string;
@@ -315,6 +316,30 @@ export async function fillMovieDetails(
   );
 }
 
+export function mapMovieResult(
+  r: BackendMovieMetadataResult,
+): MovieMetadataResult {
+  return {
+    provider: r.provider,
+    providerId: r.provider_id,
+    title: r.title,
+    description: r.description,
+    releaseDate: r.release_date,
+    year: r.year ?? (r.release_date ? r.release_date.slice(0, 4) : null),
+    runtimeMinutes: r.runtime_minutes,
+    director: r.director,
+    writer: r.writer,
+    studios: r.studios,
+    countries: r.countries,
+    languages: r.languages,
+    genres: r.genres,
+    posterUrl: r.poster_url,
+    backdropUrl: r.backdrop_url,
+    tmdbScore: toNumberOrNull(r.tmdb_score),
+    url: r.url,
+  };
+}
+
 // `light` is for a results list: it skips the detail page read for each result
 export async function searchMovieMetadata(
   query: string,
@@ -334,25 +359,7 @@ export async function searchMovieMetadata(
     query: raw.query,
     providers: raw.providers,
     providerErrors: raw.provider_errors,
-    results: raw.results.map((r) => ({
-      provider: r.provider,
-      providerId: r.provider_id,
-      title: r.title,
-      description: r.description,
-      releaseDate: r.release_date,
-      year: r.year ?? (r.release_date ? r.release_date.slice(0, 4) : null),
-      runtimeMinutes: r.runtime_minutes,
-      director: r.director,
-      writer: r.writer,
-      studios: r.studios,
-      countries: r.countries,
-      languages: r.languages,
-      genres: r.genres,
-      posterUrl: r.poster_url,
-      backdropUrl: r.backdrop_url,
-      tmdbScore: toNumberOrNull(r.tmdb_score),
-      url: r.url,
-    })),
+    results: raw.results.map(mapMovieResult),
   };
 }
 

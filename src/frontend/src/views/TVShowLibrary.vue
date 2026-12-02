@@ -12,14 +12,26 @@ import {
   deleteTVShow,
   tvShowToInput,
   searchTVShowMetadata,
+  mapTVShowResult,
   createTVShow,
   updateSeason,
   tvShowChanges,
+  fetchOwnedTVShows,
+  getTVShow,
 } from "../services/tvShows";
-import type { SeasonUpdateInput } from "../services/tvShows";
+import type {
+  SeasonUpdateInput,
+  BackendTVShowMetadataResult,
+  TVShowMetadataResult,
+} from "../services/tvShows";
 import type { TVShow, TVShowStatus } from "../types/tv_show";
 import { localMediaImage } from "../utils/mediaImages";
 import { pickResult, titleWithYear } from "../utils/mediaLookup";
+import {
+  browseDetails,
+  browseTitles,
+  type BrowseFilters,
+} from "../services/browse";
 import MediaLibraryView from "../components/library/MediaLibraryView.vue";
 import TVShowFormModal from "../components/TVShowFormModal.vue";
 import { statusBucket, bucketToReal } from "../utils/mediaStatus";
@@ -28,6 +40,7 @@ import type {
   LibraryCardVM,
   SearchResultVM,
   QuickAddForm,
+  CreatedTitle,
   EditForm,
 } from "../components/library/MediaLibraryView.vue";
 
@@ -340,6 +353,58 @@ async function onBulkDelete(ids: string[]) {
   refreshMeta();
 }
 
+// the quick search's own copy of each result, for when the fuller search
+// cannot find that exact show again
+const quickResults = new Map<string, TVShowMetadataResult>();
+
+function toResult(r: TVShowMetadataResult): SearchResultVM {
+  return {
+    title: r.title,
+    poster: r.posterUrl,
+    description: r.description,
+    episodeTotal: r.seasons.length
+      ? r.seasons.reduce((sum, s) => sum + (s.episodeCount ?? 0), 0)
+      : null,
+    releaseYear: r.year,
+    providerId: r.providerId,
+    ids: r.tvmazeId ? [`tvmaze:${r.tvmazeId}`] : [],
+  };
+}
+
+async function browse(filters: BrowseFilters, cursor: number) {
+  const page = await browseTitles<BackendTVShowMetadataResult>(
+    "tv",
+    filters,
+    cursor,
+  );
+  const found = page.results.map(mapTVShowResult);
+  for (const r of found) quickResults.set(r.providerId, r);
+  return {
+    ...page,
+    results: found.map((r) => ({ ...toResult(r), tmdbId: r.providerId })),
+  };
+}
+
+// Everything the providers have on exactly this result, or undefined when that
+// exact one is not found: never another title's details.
+async function fullResult(
+  result: SearchResultVM,
+): Promise<TVShowMetadataResult | undefined> {
+  if (result.tmdbId)
+    return mapTVShowResult(
+      await browseDetails<BackendTVShowMetadataResult>("tv", result.tmdbId),
+    );
+  const { results } = await searchTVShowMetadata(
+    titleWithYear(result.title, result.releaseYear),
+    8,
+  );
+  return pickResult(results, {
+    title: result.title,
+    year: result.releaseYear,
+    providerId: result.providerId,
+  });
+}
+
 async function search(
   query: string,
 ): Promise<{ results: SearchResultVM[]; providerErrors: string[] }> {
@@ -348,17 +413,9 @@ async function search(
     8,
     true,
   );
+  for (const r of results) quickResults.set(r.providerId, r);
   return {
-    results: results.map((r) => ({
-      title: r.title,
-      poster: r.posterUrl,
-      description: r.description,
-      episodeTotal: r.seasons.length
-        ? r.seasons.reduce((sum, s) => sum + (s.episodeCount ?? 0), 0)
-        : null,
-      releaseYear: r.year,
-      providerId: r.providerId,
-    })),
+    results: results.map(toResult),
     providerErrors,
   };
 }
@@ -366,18 +423,15 @@ async function search(
 async function createFromResult(
   result: SearchResultVM,
   form: QuickAddForm,
-): Promise<void> {
-  // the full search for this exact show, found again by its id and year, so
-  // two shows with the same name are never swapped
-  const { results } = await searchTVShowMetadata(
-    titleWithYear(result.title, result.releaseYear),
-    8,
-  );
-  const match = pickResult(results, {
-    title: result.title,
-    year: result.releaseYear,
-    providerId: result.providerId,
-  });
+): Promise<CreatedTitle> {
+  let full: TVShowMetadataResult | undefined;
+  try {
+    full = await fullResult(result);
+  } catch (e) {
+    // a browsed title already came with the basics, so it is saved with those
+    if (!result.tmdbId) throw e;
+  }
+  const match = full ?? quickResults.get(result.providerId ?? "");
   // TMDB results carry a real per-season breakdown; TVmaze's don't (it has
   // no season-level endpoint wired up here) — fall back to a single
   // Season 1 using the flat episode total so there's always somewhere for
@@ -410,14 +464,70 @@ async function createFromResult(
     seasons,
   });
   let finalShow = created;
-  const firstSeason = created.seasons[0];
-  if (firstSeason && form.watched > 0) {
-    finalShow = await updateSeason(created.id, firstSeason.id, {
-      episodesWatched: form.watched,
-    });
+  let note = full ? null : "Check details: only the basics were found.";
+  // the show exists by now, so a failure here is a note, not a failed add
+  try {
+    if (form.finishSeasons) {
+      const known = created.seasons.filter((s) => s.episodeCount);
+      for (const season of known) {
+        finalShow = await updateSeason(created.id, season.id, {
+          episodesWatched: season.episodeCount as number,
+          status: form.status as TVShowStatus,
+        });
+      }
+      if (known.length < created.seasons.length)
+        note ??=
+          "Some episode counts are unknown, so not all are marked watched.";
+    } else {
+      const firstSeason = created.seasons[0];
+      if (firstSeason && form.watched > 0) {
+        finalShow = await updateSeason(created.id, firstSeason.id, {
+          episodesWatched: form.watched,
+        });
+      }
+    }
+  } catch {
+    note = "Added, but its episodes could not be marked watched.";
   }
   shows.value.push(finalShow);
   refreshMeta();
+  return { id: created.id, note };
+}
+
+// what tells two titles with one name apart
+async function resultDetails(
+  result: SearchResultVM,
+): Promise<[string, string][]> {
+  const r = await fullResult(result);
+  if (!r) return [];
+  return (
+    [
+      ["First aired", r.firstAirDate],
+      ["Made by", r.creators.join(", ")],
+      ["Seasons", r.seasons.length ? String(r.seasons.length) : null],
+      ["Genres", r.genres.join(", ")],
+      ["Studios", r.studios.join(", ")],
+      ["Countries", r.countries.join(", ")],
+      ["Found on", r.provider],
+    ] as [string, string | null][]
+  ).filter((d): d is [string, string] => !!d[1]);
+}
+
+async function updateTitle(
+  id: string,
+  change: { status?: string; score?: number | null },
+): Promise<void> {
+  // read first: an update sends every field, so it has to start from the latest
+  const current = await getTVShow(id);
+  replaceShow(
+    await updateTVShow(id, {
+      ...tvShowToInput(current),
+      ...(change.status !== undefined && {
+        status: change.status as TVShowStatus,
+      }),
+      ...(change.score !== undefined && { ratingOverall: change.score }),
+    }),
+  );
 }
 
 function detailRoute(id: string): string {
@@ -438,6 +548,11 @@ function detailRoute(id: string): string {
     :detail-route="detailRoute"
     :search="search"
     :create-from-result="createFromResult"
+    :owned="fetchOwnedTVShows"
+    :browse="browse"
+    :result-details="resultDetails"
+    :update-title="updateTitle"
+    :remove-title="(id) => onBulkDelete([id])"
     @filters-change="load"
     @load-more="loadMore"
     @toggle-favorite="onToggleFavorite"

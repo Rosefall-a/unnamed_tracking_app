@@ -199,6 +199,7 @@ const api = createMediaApi<BackendTVShow, TVShow, TVShowInput>({
 });
 export const fetchTVShowsPage = api.fetchPage;
 export const fetchTVShows = api.fetchAll;
+export const fetchOwnedTVShows = api.fetchOwned;
 export const getTVShow = api.get;
 export const createTVShow = api.create;
 export const updateTVShow = api.update;
@@ -524,7 +525,7 @@ interface BackendTVShowMetadataSeason {
   poster_url: string | null;
 }
 
-interface BackendTVShowMetadataResult {
+export interface BackendTVShowMetadataResult {
   provider: string;
   provider_id: string;
   title: string;
@@ -552,6 +553,37 @@ interface BackendTVShowMetadataSearchResponse {
   results: BackendTVShowMetadataResult[];
 }
 
+export function mapTVShowResult(
+  r: BackendTVShowMetadataResult,
+): TVShowMetadataResult {
+  return {
+    provider: r.provider,
+    providerId: r.provider_id,
+    title: r.title,
+    description: r.description,
+    firstAirDate: r.first_air_date,
+    year: r.year ?? (r.first_air_date ? r.first_air_date.slice(0, 4) : null),
+    episodeRuntimeMinutes: r.episode_runtime_minutes,
+    creators: r.creators,
+    studios: r.studios,
+    countries: r.countries,
+    languages: r.languages,
+    genres: r.genres,
+    posterUrl: r.poster_url,
+    backdropUrl: r.backdrop_url,
+    tmdbScore: toNumberOrNull(r.tmdb_score),
+    seasons: r.seasons.map((s) => ({
+      seasonNumber: s.season_number,
+      name: s.name,
+      episodeCount: s.episode_count,
+      airDate: s.air_date,
+      posterUrl: s.poster_url,
+    })),
+    url: r.url,
+    tvmazeId: r.tvmaze_id,
+  };
+}
+
 // `light` is for a results list: it skips the detail page read for each result
 export async function searchTVShowMetadata(
   query: string,
@@ -571,32 +603,7 @@ export async function searchTVShowMetadata(
     query: raw.query,
     providers: raw.providers,
     providerErrors: raw.provider_errors,
-    results: raw.results.map((r) => ({
-      provider: r.provider,
-      providerId: r.provider_id,
-      title: r.title,
-      description: r.description,
-      firstAirDate: r.first_air_date,
-      year: r.year ?? (r.first_air_date ? r.first_air_date.slice(0, 4) : null),
-      episodeRuntimeMinutes: r.episode_runtime_minutes,
-      creators: r.creators,
-      studios: r.studios,
-      countries: r.countries,
-      languages: r.languages,
-      genres: r.genres,
-      posterUrl: r.poster_url,
-      backdropUrl: r.backdrop_url,
-      tmdbScore: toNumberOrNull(r.tmdb_score),
-      seasons: r.seasons.map((s) => ({
-        seasonNumber: s.season_number,
-        name: s.name,
-        episodeCount: s.episode_count,
-        airDate: s.air_date,
-        posterUrl: s.poster_url,
-      })),
-      url: r.url,
-      tvmazeId: r.tvmaze_id,
-    })),
+    results: raw.results.map(mapTVShowResult),
   };
 }
 

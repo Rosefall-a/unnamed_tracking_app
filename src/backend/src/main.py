@@ -15,6 +15,7 @@ from src.api.routes import (
     app_integrations,
     api_keys,
     anime,
+    browse,
     auth,
     calendar_events,
     calendar_feed,
@@ -101,6 +102,7 @@ app.include_router(games.router)
 app.include_router(movies.router)
 app.include_router(tv_shows.router)
 app.include_router(anime.router)
+app.include_router(browse.router)
 app.include_router(game_archives.router)
 app.include_router(game_matches.router)
 app.include_router(game_notes.router)

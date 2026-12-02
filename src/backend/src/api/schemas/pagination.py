@@ -7,6 +7,18 @@ from pydantic import BaseModel, Field
 T = TypeVar("T")
 
 
+class OwnedTitle(BaseModel):
+    """Just enough of a title to say it is already in the library."""
+
+    id: str
+    titles: list[str]
+    year: str | None
+    status: str
+    score: float | None
+    # "mal:5114", "anilist:21", "tvmaze:82": the same title at a provider
+    ids: list[str]
+
+
 class PaginatedResponse(BaseModel, Generic[T]):
     """A page of results plus the authoritative total matching the query."""
 

@@ -12,13 +12,21 @@ import {
   deleteAnime,
   animeToInput,
   searchAnimeMetadata,
+  mapBackendAnimeMetadataResult,
   createAnime,
   updateSeason,
   animeChanges,
+  fetchOwnedAnime,
+  getAnime,
 } from "../services/anime";
-import type { AnimeMetadataResult, SeasonUpdateInput } from "../services/anime";
+import type {
+  BackendAnimeMetadataResult,
+  AnimeMetadataResult,
+  SeasonUpdateInput,
+} from "../services/anime";
 import type { Anime, AnimeStatus } from "../types/anime";
 import { localMediaImage } from "../utils/mediaImages";
+import { browseTitles, type BrowseFilters } from "../services/browse";
 import MediaLibraryView from "../components/library/MediaLibraryView.vue";
 import AnimeFormModal from "../components/AnimeFormModal.vue";
 import { displayTitle } from "../utils/displayTitle";
@@ -28,6 +36,7 @@ import type {
   LibraryCardVM,
   SearchResultVM,
   QuickAddForm,
+  CreatedTitle,
   EditForm,
 } from "../components/library/MediaLibraryView.vue";
 
@@ -345,26 +354,46 @@ async function onBulkDelete(ids: string[]) {
   refreshMeta();
 }
 
-// The full results of the last search, so adding one saves exactly the title
-// that was picked without searching every provider a second time.
-let lastResults = new Map<string, AnimeMetadataResult>();
+// The full results of every search, so adding one saves exactly the title that
+// was picked without searching again, even after another search was made.
+const lastResults = new Map<string, AnimeMetadataResult>();
 const resultKey = (r: AnimeMetadataResult) =>
   `${r.provider}:${r.providerId}:${r.title}`;
+
+function toResult(r: AnimeMetadataResult): SearchResultVM {
+  return {
+    title: r.title,
+    poster: r.posterUrl,
+    description: r.description,
+    episodeTotal: r.episodeCount,
+    releaseYear: r.firstAirDate ? r.firstAirDate.slice(0, 4) : null,
+    providerId: resultKey(r),
+    type: r.format,
+    ids: [
+      ...(r.provider === "AniList" ? [`anilist:${r.providerId}`] : []),
+      ...(r.malId ? [`mal:${r.malId}`] : []),
+    ],
+  };
+}
+
+async function browse(filters: BrowseFilters, cursor: number) {
+  const page = await browseTitles<BackendAnimeMetadataResult>(
+    "anime",
+    filters,
+    cursor,
+  );
+  const found = page.results.map(mapBackendAnimeMetadataResult);
+  for (const r of found) lastResults.set(resultKey(r), r);
+  return { ...page, results: found.map(toResult) };
+}
 
 async function search(
   query: string,
 ): Promise<{ results: SearchResultVM[]; providerErrors: string[] }> {
   const { results, providerErrors } = await searchAnimeMetadata(query);
-  lastResults = new Map(results.map((r) => [resultKey(r), r]));
+  for (const r of results) lastResults.set(resultKey(r), r);
   return {
-    results: results.map((r) => ({
-      title: r.title,
-      poster: r.posterUrl,
-      description: r.description,
-      episodeTotal: r.episodeCount,
-      releaseYear: r.firstAirDate ? r.firstAirDate.slice(0, 4) : null,
-      providerId: resultKey(r),
-    })),
+    results: results.map(toResult),
     providerErrors,
   };
 }
@@ -372,7 +401,7 @@ async function search(
 async function createFromResult(
   result: SearchResultVM,
   form: QuickAddForm,
-): Promise<void> {
+): Promise<CreatedTitle> {
   // the picked result as the search gave it; only a title added some other way
   // is looked up again
   let match = result.providerId
@@ -380,46 +409,103 @@ async function createFromResult(
     : undefined;
   if (!match) {
     const { results } = await searchAnimeMetadata(result.title, 1);
-    match = results.find((r) => r.title === result.title) ?? results[0];
+    // only that exact title: a near match would save another one's details
+    match = results.find(
+      (r) =>
+        r.title === result.title &&
+        (!result.releaseYear ||
+          r.firstAirDate?.slice(0, 4) === result.releaseYear),
+    );
   }
   // Pass the episode count through explicitly instead of leaving seasons
   // omitted (which auto-creates a default Season 1 with no count) — the
   // metadata search already knows the total, so there's no reason the
   // progress bar and "watched/total" label should come up unknown.
   const episodeCount = match?.episodeCount ?? result.episodeTotal ?? null;
-  const created = await createAnime({
-    title: result.title,
-    description: match?.description ?? null,
-    firstAirDate: match?.firstAirDate ?? null,
-    episodeRuntimeMinutes: match?.episodeRuntimeMinutes ?? null,
-    studios: match?.studios ?? [],
-    genres: match?.genres ?? [],
-    posterUrl: result.poster,
-    backdropUrl: match?.backdropUrl ?? null,
-    format: match?.format ?? null,
-    anilistScore: match?.anilistScore ?? null,
-    malScore: match?.malScore ?? null,
-    externalId: match?.malId ?? null,
-    // AniList is the primary provider, so provider_id is its id whenever
-    // AniList matched (the common case) — kept separately from
-    // externalId (MAL's) so episode sync has a fallback when Jikan is
-    // unreachable or never matched this title.
-    anilistId: match?.provider === "AniList" ? match.providerId : null,
-    status: form.status as AnimeStatus,
-    ratingOverall: form.score,
-    startDate: form.startDate,
-    endDate: form.endDate,
-    seasons: [{ seasonNumber: 1, episodeCount }],
-  });
+  const created = await createAnime(
+    {
+      title: result.title,
+      titleEnglish: match?.titleEnglish,
+      titleRomaji: match?.titleRomaji,
+      titleNative: match?.titleNative,
+      description: match?.description ?? null,
+      firstAirDate: match?.firstAirDate ?? null,
+      episodeRuntimeMinutes: match?.episodeRuntimeMinutes ?? null,
+      studios: match?.studios ?? [],
+      genres: match?.genres ?? [],
+      posterUrl: result.poster,
+      backdropUrl: match?.backdropUrl ?? null,
+      format: match?.format ?? null,
+      anilistScore: match?.anilistScore ?? null,
+      malScore: match?.malScore ?? null,
+      externalId: match?.malId ?? null,
+      // AniList is the primary provider, so provider_id is its id whenever
+      // AniList matched (the common case) — kept separately from
+      // externalId (MAL's) so episode sync has a fallback when Jikan is
+      // unreachable or never matched this title.
+      anilistId: match?.provider === "AniList" ? match.providerId : null,
+      status: form.status as AnimeStatus,
+      ratingOverall: form.score,
+      startDate: form.startDate,
+      endDate: form.endDate,
+      seasons: [{ seasonNumber: 1, episodeCount }],
+    },
+    form.quick,
+  );
   let finalShow = created;
+  let note = match ? null : "Check details: only the basics were found.";
   const firstSeason = created.seasons[0];
   if (firstSeason && form.watched > 0) {
-    finalShow = await updateSeason(created.id, firstSeason.id, {
-      episodesWatched: form.watched,
-    });
+    // the title exists by now, so a failure here is a note, not a failed add
+    try {
+      finalShow = await updateSeason(created.id, firstSeason.id, {
+        episodesWatched: form.watched,
+        ...(form.finishSeasons && { status: form.status as AnimeStatus }),
+      });
+    } catch {
+      note = "Added, but its episodes could not be marked watched.";
+    }
+  } else if (form.finishSeasons) {
+    note ??= "Its episode count is unknown, so none are marked watched.";
   }
   shows.value.push(finalShow);
   refreshMeta();
+  return { id: created.id, note };
+}
+
+// what tells two titles with one name apart; the search already gave it all
+async function resultDetails(
+  result: SearchResultVM,
+): Promise<[string, string][]> {
+  const r = lastResults.get(result.providerId ?? "");
+  if (!r) return [];
+  return (
+    [
+      ["First aired", r.firstAirDate],
+      ["Type", r.format],
+      ["Episodes", r.episodeCount ? String(r.episodeCount) : null],
+      ["Genres", r.genres.join(", ")],
+      ["Studios", r.studios.join(", ")],
+      ["Found on", r.provider],
+    ] as [string, string | null][]
+  ).filter((d): d is [string, string] => !!d[1]);
+}
+
+async function updateTitle(
+  id: string,
+  change: { status?: string; score?: number | null },
+): Promise<void> {
+  // read first: an update sends every field, so it has to start from the latest
+  const current = await getAnime(id);
+  replaceShow(
+    await updateAnime(id, {
+      ...animeToInput(current),
+      ...(change.status !== undefined && {
+        status: change.status as AnimeStatus,
+      }),
+      ...(change.score !== undefined && { ratingOverall: change.score }),
+    }),
+  );
 }
 
 function detailRoute(id: string): string {
@@ -440,6 +526,11 @@ function detailRoute(id: string): string {
     :detail-route="detailRoute"
     :search="search"
     :create-from-result="createFromResult"
+    :owned="fetchOwnedAnime"
+    :browse="browse"
+    :result-details="resultDetails"
+    :update-title="updateTitle"
+    :remove-title="(id) => onBulkDelete([id])"
     @filters-change="load"
     @load-more="loadMore"
     @toggle-favorite="onToggleFavorite"

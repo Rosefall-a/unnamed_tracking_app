@@ -25,6 +25,15 @@ describe("picking the search result someone chose", () => {
     ).toBe("tt3467412");
   });
 
+  it("picks nothing rather than a different title", () => {
+    expect(pickResult(results, { title: "Heat", year: "1995" })).toBe(
+      undefined,
+    );
+    expect(pickResult(results, { title: "Extinction", year: "1999" })).toBe(
+      undefined,
+    );
+  });
+
   it("searches with the year after the title when there is one", () => {
     expect(titleWithYear("Extinction", "2015")).toBe("Extinction 2015");
     expect(titleWithYear("Extinction", null)).toBe("Extinction");

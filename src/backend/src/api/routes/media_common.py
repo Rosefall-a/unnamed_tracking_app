@@ -11,7 +11,7 @@ from sqlalchemy import ColumnElement, case, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.api.schemas.pagination import PaginatedResponse, score_ranks
+from src.api.schemas.pagination import OwnedTitle, PaginatedResponse, score_ranks
 
 
 def title_search(columns: list[Any], search: str | None) -> ColumnElement[bool] | None:
@@ -229,6 +229,41 @@ async def library_page(  # pylint: disable=too-many-arguments,too-many-positiona
             await score_ranks(db, model, user_id, ranked) if skip == 0 and ranked else {}
         ),
     )
+
+
+async def owned_titles(
+    db: AsyncSession,
+    model: Any,
+    user_id: Any,
+    *,
+    title_columns: list[Any],
+    year_column: Any,
+    id_columns: dict[str, Any],
+) -> list[OwnedTitle]:
+    """Every title the user has, a few columns each, so a search can mark the
+    ones already in the library without asking again for every result."""
+    columns = [model.id, model.status, model.rating_overall, year_column]
+    result = await db.execute(
+        select(*columns, *title_columns, *id_columns.values()).where(
+            model.user_id == user_id, model.deleted_at.is_(None)
+        )
+    )
+    ids_from = len(columns) + len(title_columns)
+    return [
+        OwnedTitle(
+            id=str(row[0]),
+            status=row[1].value,
+            score=float(row[2]) if row[2] is not None else None,
+            year=str(row[3].year) if row[3] else None,
+            titles=[t for t in row[len(columns) : ids_from] if t],
+            ids=[
+                f"{name}:{value}"
+                for name, value in zip(id_columns, row[ids_from:], strict=True)
+                if value
+            ],
+        )
+        for row in result.all()
+    ]
 
 
 async def soft_delete(db: AsyncSession, row: Any) -> None:
