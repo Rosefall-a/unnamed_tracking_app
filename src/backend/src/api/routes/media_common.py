@@ -50,6 +50,16 @@ def season_progress(model: Any, season_model: Any) -> Any:
     )
 
 
+# the groups of Settings > Library, by the statuses every kind of media shares
+_BUCKET_STATUSES: dict[str, set[Any]] = {
+    "plan": {"WISHLIST", "WATCHLIST"},
+    "hold": {"BACKLOG"},
+    "watching": {"IN_PROGRESS", "REWATCH"},
+    "completed": {"WATCHED", "FAVORITE"},
+    "dropped": {"DROPPED"},
+}
+
+
 async def library_statuses(
     db: AsyncSession, user_id: Any, buckets: dict[str, set[Any]]
 ) -> set[Any]:
@@ -62,13 +72,25 @@ async def library_statuses(
 
 
 def library_order(
-    model: Any, sort: str | None, year_column: Any | None, progress: Any | None = None
+    model: Any,
+    sort: str | None,
+    year_column: Any | None,
+    progress: Any | None = None,
+    ranked_statuses: set[Any] | None = None,
 ) -> list[Any]:
     """The order a page is read in. It is the order the library shows, so the first
     page already holds the best of the whole library: a sort done only over the
     titles loaded so far would show the best of the first page, then shuffle as more
     arrived. Every order ends in the id, so a title with the same name as another
     never repeats or goes missing between two pages."""
+    if sort == "rank" and ranked_statuses is not None:
+        # titles outside the Library have no rank, so they follow the ranked ones
+        unranked = case(
+            (model.rating_overall.is_(None), 1),
+            (model.status.in_(ranked_statuses), 0),
+            else_=1,
+        )
+        return [unranked, model.rating_overall.desc().nulls_last(), model.sort_title, model.id]
     if sort in ("rank", "score"):
         return [model.rating_overall.desc().nulls_last(), model.sort_title, model.id]
     if sort == "title_desc":
@@ -176,8 +198,14 @@ async def library_page(  # pylint: disable=too-many-arguments,too-many-positiona
     status_counts = {row_status.value: count for row_status, count in counts_result.all()}
 
     total = await db.scalar(select(func.count()).select_from(stmt.subquery()))
+    # what counts for a rank is only needed for the ranks and the rank order
+    ranked = (
+        await library_statuses(db, user_id, _BUCKET_STATUSES)
+        if skip == 0 or sort == "rank"
+        else None
+    )
     stmt = (
-        stmt.order_by(*library_order(model, sort, year_column, progress_column))
+        stmt.order_by(*library_order(model, sort, year_column, progress_column, ranked))
         .offset(skip)
         .limit(limit)
     )
@@ -195,12 +223,10 @@ async def library_page(  # pylint: disable=too-many-arguments,too-many-positiona
         offset=skip,
         limit=limit,
         status_counts=status_counts,
-        # the ranks cover the whole tab and only change when a rating does, so
+        # the ranks cover the whole library and only change when a rating does, so
         # they come with the first page; the pages after it do not ask again
         score_ranks=(
-            await score_ranks(db, model, user_id, status_filter, status_values)
-            if skip == 0
-            else {}
+            await score_ranks(db, model, user_id, ranked) if skip == 0 and ranked else {}
         ),
     )
 

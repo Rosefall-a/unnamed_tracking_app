@@ -88,8 +88,10 @@ export function createMediaApi<
     filters?.formats.forEach((format) => params.append("format", format));
     if (filters?.statusBucket && filters.statusBucket !== "all")
       params.set("status_bucket", filters.statusBucket);
-    if (filters?.sort && filters.sort !== "rank")
-      params.set("sort", filters.sort);
+    // Rank is asked for too: left out, the server reads pages in title order,
+    // so the top-ranked titles further down the alphabet would not arrive
+    // until you scrolled, and their numbers looked skipped
+    if (filters?.sort) params.set("sort", filters.sort);
     const response = await fetch(`${base}/list?${params}`, {
       credentials: "include",
     });

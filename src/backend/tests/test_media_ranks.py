@@ -1,6 +1,5 @@
-"""Library ranks cover the whole tab being viewed, not just the page or search shown,
-and count only that tab's titles so they run 1, 2, 3 with no gaps. They come with the
-first page; the pages after it do not send them again."""
+"""Titles in the Library have one rank, whatever tab, page or search is shown, and
+it counts with no gaps. A title outside the Library has none. Ranks come with the first page; the pages after it do not send them again."""
 
 from decimal import Decimal
 
@@ -46,18 +45,22 @@ async def test_ranks_span_the_library_even_when_searching(flow) -> None:
     assert paged["score_ranks"] == {}
 
 
-async def test_a_tab_counts_only_its_own_titles(flow) -> None:
-    # a rated wishlist title sits between the two watched ones by score, but it is not
-    # in Library, so Library counts 1, 2 and does not skip a number for it
+async def test_a_title_has_one_rank_in_every_tab(flow) -> None:
+    # the same number in every tab; a rated wishlist title takes none, so the
+    # Library counts 1, 2 and never skips a number for it
     top = await _add(flow.user_id, "Alpha", "10")
-    wished = await _add(flow.user_id, "Bravo", "9", MovieStatus.WISHLIST)
+    await _add(flow.user_id, "Bravo", "9", MovieStatus.WISHLIST)
     next_one = await _add(flow.user_id, "Charlie", "8")
+    everywhere = {top: 1, next_one: 2}
 
-    library = (await flow.client.get("/api/movie/list", params={"status_bucket": "library"})).json()
-    assert library["score_ranks"] == {top: 1, next_one: 2}
+    for params in ({}, {"status_bucket": "library"}, {"status_bucket": "plan"}):
+        page = (await flow.client.get("/api/movie/list", params=params)).json()
+        assert page["score_ranks"] == everywhere
 
-    plan = (await flow.client.get("/api/movie/list", params={"status_bucket": "plan"})).json()
-    assert plan["score_ranks"] == {wished: 1}
+    # sorted by rank, the first page starts at the top of the whole library
+    first = (await flow.client.get("/api/movie/list", params={"sort": "rank", "limit": 1})).json()
+    assert [m["title"] for m in first["items"]] == ["Alpha"]
 
-    everything = (await flow.client.get("/api/movie/list")).json()
-    assert everything["score_ranks"] == {top: 1, wished: 2, next_one: 3}
+    # the ranked titles come first, then the rated one that has no rank
+    ordered = (await flow.client.get("/api/movie/list", params={"sort": "rank"})).json()
+    assert [m["title"] for m in ordered["items"]] == ["Alpha", "Charlie", "Bravo"]

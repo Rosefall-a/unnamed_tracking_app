@@ -54,7 +54,8 @@ import { preferences } from "../state/preferences";
 import GameTopBar from "../components/GameTopBar.vue";
 import SegmentedTabs from "../components/SegmentedTabs.vue";
 import type { SegmentOption } from "../components/SegmentedTabs.vue";
-import { computeScore, rankRatedGames } from "../utils/scoring";
+import { computeScore } from "../utils/scoring";
+import { rankLibraryGames } from "../state/gameRanks";
 import DOMPurify from "dompurify";
 import { withLocalPictures } from "../utils/localPictures";
 import {
@@ -1659,11 +1660,7 @@ const CARD_COLUMNS = computed(() => {
 const cardRowCount = computed(() =>
   Math.ceil(filteredGames.value.length / CARD_COLUMNS.value),
 );
-// Same as Media: a leaderboard position among the rated games in the open
-// tab, highest first, so a tab counts 1, 2, 3 with no gaps for games kept in
-// other tabs. Search and filters leave it alone, and ties go by title so two
-// games with the same score never swap places.
-const rankByGameId = computed(() => rankRatedGames(gamesInOpenTab.value));
+const rankByGameId = computed(() => rankLibraryGames(games.value));
 const rowVirtualizer = useWindowVirtualizer(
   computed(() => ({
     count: cardRowCount.value,

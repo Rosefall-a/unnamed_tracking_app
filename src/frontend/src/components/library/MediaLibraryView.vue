@@ -408,27 +408,13 @@ function matchesFilterState(it: LibraryCardVM): boolean {
   return matchesFilters(it, filters.value);
 }
 
-// Rank is generated, not manually assigned: a leaderboard position among
-// the rated titles in the open tab, highest score first, ties by title.
-// Nothing without a score participates, so there's no ranking to show for it.
-const rankByItemId = computed(() => {
-  // The server ranks the whole tab; the loaded items alone would give a
-  // title the wrong rank whenever it is paginated or searched.
-  if (props.scoreRanks && Object.keys(props.scoreRanks).length) {
-    return new Map(Object.entries(props.scoreRanks));
-  }
-  const ranked = props.items
-    .filter((it) => it.score !== null)
-    .slice()
-    .sort(
-      (a, b) =>
-        (b.score as number) - (a.score as number) ||
-        a.title.localeCompare(b.title, undefined, { sensitivity: "base" }),
-    );
-  const map = new Map<string, number>();
-  ranked.forEach((it, idx) => map.set(it.id, idx + 1));
-  return map;
-});
+// Rank is generated, not manually assigned: a place among the rated titles in
+// your Library, highest score first, ties by title. The server works it out
+// over the whole library, so it never depends on the tab, the search or what
+// happens to be loaded.
+const rankByItemId = computed(
+  () => new Map(Object.entries(props.scoreRanks ?? {})),
+);
 function computedRank(it: LibraryCardVM): number | null {
   return rankByItemId.value.get(it.id) ?? null;
 }
