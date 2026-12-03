@@ -13,6 +13,7 @@ import GameCard from "../components/GameCard.vue";
 import CheckIcon from "../components/CheckIcon.vue";
 import GameFormModal from "../components/GameFormModal.vue";
 import GameQuickAdd from "../components/GameQuickAdd.vue";
+import GameEditAll from "../components/GameEditAll.vue";
 import GameBulkAdd from "../components/GameBulkAdd.vue";
 import AddButton from "../components/AddButton.vue";
 import { pendingCount, registerBulkAdd } from "../state/bulkAdd";
@@ -170,6 +171,7 @@ const gridFocusIndex = ref<number | null>(null);
 const selectMode = ref(false);
 const selectedIds = ref<Set<string>>(new Set());
 const showBulkEditModal = ref(false);
+const showEditAll = ref(false);
 const showRandomPicker = ref(false);
 
 // one-time nudge toward bulk edit, gone for good the first time it's
@@ -1024,6 +1026,7 @@ function anyModalOpen(): boolean {
     !!quickEditGame.value ||
     !!deletingGame.value ||
     showBulkEditModal.value ||
+    showEditAll.value ||
     !!collectionPickerGame.value ||
     !!bulkPickerGames.value ||
     !!moving.value ||
@@ -1822,6 +1825,7 @@ function cardsInRow(rowIndex: number): Game[] {
             :pending="pendingCount('game')"
             @add="openAddModal"
             @bulk="showBulkAdd = true"
+            @edit="showEditAll = true"
           />
         </div>
       </div>
@@ -2836,6 +2840,11 @@ function cardsInRow(rowIndex: number): Game[] {
       <!-- the page content is its own layer, so its windows go to the top of
            the page or the page's header bar would cover them -->
       <Teleport to="body">
+        <GameEditAll
+          v-if="showEditAll"
+          @close="showEditAll = false"
+          @saved="reloadSoon"
+        />
         <GameBulkAdd
           v-if="showBulkAdd"
           :owned="ownedGames"

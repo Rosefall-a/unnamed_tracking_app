@@ -34,12 +34,12 @@ const rows = ref<Row[]>(
     error: "",
   })),
 );
-const changed = computed(() =>
-  rows.value.filter((r) => readScore(r.text) !== r.score),
-);
-const bad = computed(() =>
-  rows.value.some((r) => readScore(r.text) === undefined),
-);
+const touched = (r: Row) =>
+  r.text !== (r.score === null ? "" : String(r.score));
+const isBad = (r: Row) => touched(r) && readScore(r.text) === undefined;
+const isChanged = (r: Row) => touched(r) && readScore(r.text) !== r.score;
+const changed = computed(() => rows.value.filter(isChanged));
+const bad = computed(() => rows.value.some(isBad));
 const replaced = computed(
   () => changed.value.filter((r) => r.score !== null).length,
 );
@@ -191,18 +191,14 @@ onBeforeUnmount(() => {
             <span v-else-if="r.state === 'failed'" class="rm-err"
               >Not saved. {{ r.error }}</span
             >
-            <span v-else-if="readScore(r.text) === undefined" class="rm-err"
+            <span v-else-if="isBad(r)" class="rm-err"
               >The score has to be a number from 0 to 10.</span
             >
-            <span
-              v-else-if="r.score !== null && readScore(r.text) !== r.score"
-              class="rm-was"
-              >{{
-                r.text.trim()
-                  ? `Was ${r.score}`
-                  : `Was ${r.score}, will be cleared`
-              }}</span
-            >
+            <span v-else-if="r.score !== null && isChanged(r)" class="rm-was">{{
+              r.text.trim()
+                ? `Was ${r.score}`
+                : `Was ${r.score}, will be cleared`
+            }}</span>
           </div>
           <input
             v-model="r.text"
@@ -211,7 +207,7 @@ onBeforeUnmount(() => {
             placeholder="None"
             :disabled="busy"
             :aria-label="`Score of ${r.title}, 0 to 10`"
-            :aria-invalid="readScore(r.text) === undefined"
+            :aria-invalid="isBad(r)"
             @keydown.enter.prevent="nextBox(i)"
           />
         </li>

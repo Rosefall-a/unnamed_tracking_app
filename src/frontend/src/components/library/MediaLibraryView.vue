@@ -20,10 +20,17 @@ import QuickAddDialog from "./QuickAddDialog.vue";
 import BulkAddDialog from "./BulkAddDialog.vue";
 import RateManyDialog, { type RateItem } from "./RateManyDialog.vue";
 import ListPickerModal from "../ListPickerModal.vue";
+import LibraryEditor from "./LibraryEditor.vue";
 import AddButton from "../AddButton.vue";
 import { addToMediaList } from "../../services/mediaExtras";
 import { useConfirm } from "../../state/dialog";
-import { pendingCount, registerBulkAdd } from "../../state/bulkAdd";
+import { pendingCount, readScore, registerBulkAdd } from "../../state/bulkAdd";
+import {
+  numberText,
+  type EditColumn,
+  type EditRow,
+  type EditValues,
+} from "../../utils/libraryEdit";
 import type { OwnedTitle } from "../../utils/ownedTitles";
 import type { BrowseFilters, BrowsePage } from "../../services/browse";
 import SegmentedTabs from "../SegmentedTabs.vue";
@@ -86,6 +93,16 @@ export interface LibraryCardVM {
   priority?: number | null;
   // other spellings of the title, so search finds any of them
   altTitles?: string[];
+}
+
+// what Select, Bulk add and Edit all change on a title; left out stays as it is
+export interface TitleChange {
+  status?: string;
+  score?: number | null;
+  favorite?: boolean;
+  startDate?: string | null;
+  endDate?: string | null;
+  watched?: number;
 }
 
 export interface SearchResultVM {
@@ -165,10 +182,9 @@ const props = defineProps<{
     cursor: number,
   ) => Promise<BrowsePage<SearchResultVM>>;
   resultDetails: (result: SearchResultVM) => Promise<[string, string][]>;
-  updateTitle: (
-    id: string,
-    change: { status?: string; score?: number | null; favorite?: boolean },
-  ) => Promise<void>;
+  updateTitle: (id: string, change: TitleChange) => Promise<void>;
+  // every title there is, for Edit all
+  loadAll: () => Promise<LibraryCardVM[]>;
   removeTitle: (id: string) => Promise<void>;
 }>();
 
@@ -744,10 +760,7 @@ async function runBulk(
   } else
     bulkNote.value = { text: `${done} ${titles(ids.length)}.`, bad: false };
 }
-async function changeTitle(
-  id: string,
-  change: { status?: string; score?: number | null; favorite?: boolean },
-) {
+async function changeTitle(id: string, change: TitleChange) {
   await props.updateTitle(id, change);
   const kept = selectedCards.get(id);
   if (kept) selectedCards.set(id, { ...kept, ...change });
@@ -1088,6 +1101,46 @@ async function saveQuickAdd(result: SearchResultVM) {
   }
 }
 
+// ---- edit all ----
+const editAllOpen = ref(false);
+const editColumns = computed<EditColumn[]>(() => [
+  { key: "status", label: "Status", kind: "status" },
+  { key: "score", label: "Score", kind: "score" },
+  ...(props.kind === "movie"
+    ? []
+    : [{ key: "watched", label: "Episodes", kind: "episodes" } as const]),
+  { key: "startDate", label: "Started", kind: "date" },
+  { key: "endDate", label: "Finished", kind: "date" },
+  { key: "favorite", label: "Favorite", kind: "favorite" },
+]);
+async function editRows(): Promise<EditRow[]> {
+  return (await props.loadAll()).map((it) => ({
+    id: it.id,
+    title: it.title,
+    year: it.releaseYear,
+    poster: it.poster,
+    episodeTotal: it.total,
+    values: {
+      status: statusBucket(it.status),
+      score: numberText(it.score),
+      watched: String(it.watched),
+      startDate: it.startDate ?? "",
+      endDate: it.endDate ?? "",
+      favorite: it.favorite ? "yes" : "",
+    },
+  }));
+}
+async function saveEditRow(id: string, v: EditValues) {
+  await props.updateTitle(id, {
+    ...("status" in v && { status: bucketToReal(v.status) }),
+    ...("score" in v && { score: readScore(v.score) ?? null }),
+    ...("favorite" in v && { favorite: v.favorite === "yes" }),
+    ...("startDate" in v && { startDate: v.startDate || null }),
+    ...("endDate" in v && { endDate: v.endDate || null }),
+    ...("watched" in v && { watched: Number(v.watched) }),
+  });
+}
+
 // ---- bulk add ----
 const bulkAddOpen = ref(false);
 type BulkVM = SearchResultVM & { key: string };
@@ -1187,6 +1240,7 @@ defineExpose({ openQuickAdd });
             :pending="pendingCount(kind)"
             @add="openQuickAdd"
             @bulk="bulkAddOpen = true"
+            @edit="editAllOpen = true"
           />
           <slot name="actions"></slot>
         </div>
@@ -2054,6 +2108,16 @@ defineExpose({ openQuickAdd });
     </div>
 
     <!-- before the edit windows, so they open on top of it -->
+    <LibraryEditor
+      v-if="editAllOpen"
+      :noun="kind === 'movie' ? 'movies' : kind === 'tv' ? 'TV shows' : 'anime'"
+      :columns="editColumns"
+      :statuses="STATUSES"
+      :load="editRows"
+      :save="saveEditRow"
+      @close="editAllOpen = false"
+    />
+
     <RateManyDialog
       v-if="rating.length"
       :items="rating"

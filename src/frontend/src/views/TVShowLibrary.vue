@@ -18,6 +18,7 @@ import {
   tvShowChanges,
   fetchOwnedTVShows,
   getTVShow,
+  fetchTVShows,
 } from "../services/tvShows";
 import type {
   SeasonUpdateInput,
@@ -34,6 +35,7 @@ import {
 } from "../services/browse";
 import MediaLibraryView from "../components/library/MediaLibraryView.vue";
 import TVShowFormModal from "../components/TVShowFormModal.vue";
+import { spreadEpisodes } from "../utils/libraryEdit";
 import { statusBucket, bucketToReal } from "../utils/mediaStatus";
 import { useCompletionPrompt } from "../utils/completion";
 import type {
@@ -41,6 +43,7 @@ import type {
   SearchResultVM,
   QuickAddForm,
   CreatedTitle,
+  TitleChange,
   EditForm,
 } from "../components/library/MediaLibraryView.vue";
 
@@ -492,10 +495,7 @@ async function resultDetails(
   ).filter((d): d is [string, string] => !!d[1]);
 }
 
-async function updateTitle(
-  id: string,
-  change: { status?: string; score?: number | null; favorite?: boolean },
-): Promise<void> {
+async function updateTitle(id: string, change: TitleChange): Promise<void> {
   // read first: an update sends every field, so it has to start from the latest
   const current = await getTVShow(id);
   replaceShow(
@@ -504,10 +504,22 @@ async function updateTitle(
       ...(change.status !== undefined && {
         status: change.status as TVShowStatus,
       }),
+      ...(change.startDate !== undefined && { startDate: change.startDate }),
+      ...(change.endDate !== undefined && { endDate: change.endDate }),
       ...(change.score !== undefined && { ratingOverall: change.score }),
       ...(change.favorite !== undefined && { favorite: change.favorite }),
     }),
   );
+  if (change.watched !== undefined)
+    for (const season of spreadEpisodes(current.seasons, change.watched))
+      replaceShow(
+        await updateSeason(id, season.id, {
+          episodesWatched: season.episodesWatched,
+        }),
+      );
+}
+async function loadAll(): Promise<LibraryCardVM[]> {
+  return (await fetchTVShows()).map(toVM);
 }
 
 function detailRoute(id: string): string {
@@ -532,6 +544,7 @@ function detailRoute(id: string): string {
     :browse="browse"
     :result-details="resultDetails"
     :update-title="updateTitle"
+    :load-all="loadAll"
     :remove-title="removeTitle"
     @filters-change="load"
     @load-more="loadMore"
