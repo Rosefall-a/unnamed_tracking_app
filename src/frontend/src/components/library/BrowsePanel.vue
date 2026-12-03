@@ -245,9 +245,7 @@ async function showDetails(result: T) {
 
 // a smaller copy of the poster where the provider has one
 function small(url: string): string {
-  return url
-    .replace("/t/p/w500/", "/t/p/w185/")
-    .replace("/cover/large/", "/cover/medium/");
+  return url.replace("/t/p/w500/", "/t/p/w342/");
 }
 function onPosterError(e: Event, r: T) {
   const img = e.target as HTMLImageElement;
@@ -713,8 +711,8 @@ function onPosterError(e: Event, r: T) {
 }
 .br-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 18px;
   margin: 0;
   padding: 3px;
   list-style: none;
@@ -722,7 +720,7 @@ function onPosterError(e: Event, r: T) {
 .br-grid li {
   min-width: 0;
   content-visibility: auto;
-  contain-intrinsic-size: auto 210px;
+  contain-intrinsic-size: auto 300px;
 }
 .br-poster {
   position: relative;
@@ -763,8 +761,8 @@ function onPosterError(e: Event, r: T) {
   right: 6px;
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
   border: 1.5px solid #fff;
   border-radius: 6px;
   background: rgba(10, 10, 10, 0.65);
@@ -785,27 +783,25 @@ function onPosterError(e: Event, r: T) {
   padding: 4px 6px;
   background: rgba(10, 10, 10, 0.82);
   color: #fff;
-  font-size: 0.7rem;
+  font-size: 0.84rem;
   font-weight: 700;
 }
 .br-state.good {
   color: var(--ui-good-text);
 }
 .br-name b {
-  display: -webkit-box;
+  display: block;
+  overflow-wrap: anywhere;
   margin-top: 5px;
-  overflow: hidden;
   color: var(--ui-text);
-  font-size: 0.78rem;
+  font-size: 1rem;
   line-height: 1.3;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
 }
 .br-name small {
   display: flex;
   justify-content: space-between;
   color: var(--ui-dim);
-  font-size: 0.72rem;
+  font-size: 0.84rem;
 }
 .br-name small button {
   padding: 2px 4px;
@@ -828,7 +824,7 @@ function onPosterError(e: Event, r: T) {
     overflow: visible;
   }
   .br-grid {
-    grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
     gap: 10px;
   }
   .br-bar {

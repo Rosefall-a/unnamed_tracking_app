@@ -246,30 +246,9 @@ async function onSaveEdit(id: string, form: EditForm) {
   );
 }
 
-async function onBulkSetStatus(ids: string[], status: string) {
-  for (const id of ids) {
-    const movie = findMovie(id);
-    replaceMovie(
-      await updateMovie(id, {
-        ...movieToInput(movie),
-        status: status as MovieStatus,
-      }),
-    );
-  }
-}
-async function onBulkFavorite(ids: string[]) {
-  for (const id of ids) {
-    const movie = findMovie(id);
-    replaceMovie(
-      await updateMovie(id, { ...movieToInput(movie), favorite: true }),
-    );
-  }
-}
-async function onBulkDelete(ids: string[]) {
-  for (const id of ids) {
-    await deleteMovie(id);
-  }
-  movies.value = movies.value.filter((m) => !ids.includes(m.id));
+async function removeTitle(id: string) {
+  await deleteMovie(id);
+  movies.value = movies.value.filter((t) => t.id !== id);
   refreshMeta();
 }
 
@@ -393,7 +372,7 @@ async function resultDetails(
 
 async function updateTitle(
   id: string,
-  change: { status?: string; score?: number | null },
+  change: { status?: string; score?: number | null; favorite?: boolean },
 ): Promise<void> {
   // read first: an update sends every field, so it has to start from the latest
   const current = await getMovie(id);
@@ -404,6 +383,7 @@ async function updateTitle(
         status: change.status as MovieStatus,
       }),
       ...(change.score !== undefined && { ratingOverall: change.score }),
+      ...(change.favorite !== undefined && { favorite: change.favorite }),
     }),
   );
 }
@@ -430,15 +410,12 @@ function detailRoute(id: string): string {
     :browse="browse"
     :result-details="resultDetails"
     :update-title="updateTitle"
-    :remove-title="(id) => onBulkDelete([id])"
+    :remove-title="removeTitle"
     @filters-change="load"
     @load-more="loadMore"
     @toggle-favorite="onToggleFavorite"
     @save-note="onSaveNote"
     @save-edit="onSaveEdit"
-    @bulk-set-status="onBulkSetStatus"
-    @bulk-favorite="onBulkFavorite"
-    @bulk-delete="onBulkDelete"
   >
     <template #full-edit="{ id, close }">
       <MovieFormModal

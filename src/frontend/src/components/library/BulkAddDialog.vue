@@ -836,8 +836,8 @@ onBeforeUnmount(() => {
 .ba {
   display: flex;
   flex-direction: column;
-  width: min(1280px, 100%);
-  height: min(860px, 100%);
+  width: min(1560px, 100%);
+  height: min(960px, 100%);
   overflow: hidden;
   background: var(--ui-popover);
   border: 1px solid var(--ui-border);
@@ -923,7 +923,7 @@ h3 {
 }
 .ba-body {
   display: grid;
-  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 450px;
   flex: 1;
   min-height: 0;
 }
@@ -1024,8 +1024,8 @@ h3 {
 }
 .ba-result {
   display: grid;
-  grid-template-columns: 76px minmax(0, 1fr) auto;
-  gap: 14px;
+  grid-template-columns: 120px minmax(0, 1fr) auto;
+  gap: 18px;
   padding: 10px;
   border: 1px solid transparent;
   border-radius: 10px;
@@ -1041,8 +1041,8 @@ h3 {
   background: color-mix(in srgb, var(--ui-accent) 10%, transparent);
 }
 .ba-art {
-  width: 76px;
-  height: 114px;
+  width: 120px;
+  height: 180px;
   padding: 0;
   border: none;
   border-radius: 6px;
@@ -1062,13 +1062,17 @@ h3 {
   font-size: 0.92rem;
   overflow-wrap: anywhere;
 }
+.ba-result .ba-info b {
+  font-size: 1.3rem;
+  line-height: 1.25;
+}
 .ba-meta {
   display: flex;
   flex-wrap: wrap;
   gap: 2px 10px;
   margin: 2px 0 4px;
   color: var(--ui-dim);
-  font-size: 0.76rem;
+  font-size: 0.92rem;
 }
 .ba-have {
   display: inline-block;
@@ -1088,15 +1092,16 @@ h3 {
   display: -webkit-box;
   margin: 0;
   overflow: hidden;
+  max-width: 90ch;
   color: var(--ui-dim);
-  font-size: 0.78rem;
+  font-size: 0.92rem;
   line-height: 1.45;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 5;
   -webkit-box-orient: vertical;
 }
 .ba-details {
   color: var(--ui-text-soft);
-  font-size: 0.8rem;
+  font-size: 0.92rem;
   line-height: 1.5;
 }
 .ba-details p {
@@ -1234,6 +1239,40 @@ h3 {
   color: var(--ui-dim-2);
   font-size: 0.78rem;
 }
+/* a smaller screen: status and score go under the name, so it keeps its room */
+@media (max-width: 1250px) {
+  .ba-body {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+  .ba-row {
+    grid-template-columns: auto 40px minmax(0, 1fr);
+  }
+  .ba-row-set {
+    grid-column: 2 / -1;
+    flex-direction: row;
+  }
+  .ba .ba-row-set select,
+  .ba .ba-row-set input {
+    flex: 1;
+    width: auto;
+  }
+  .ba .ba-row-set input {
+    flex: 0 0 72px;
+  }
+}
+@media (max-width: 950px) {
+  .ba-result {
+    grid-template-columns: 84px minmax(0, 1fr) auto;
+    gap: 12px;
+  }
+  .ba-art {
+    width: 84px;
+    height: 126px;
+  }
+  .ba-result .ba-info b {
+    font-size: 1.1rem;
+  }
+}
 /* one column: search on top, what was added under it */
 @media (max-width: 760px) {
   .ba-overlay {
@@ -1278,6 +1317,9 @@ h3 {
     grid-template-columns: 58px minmax(0, 1fr) auto;
     gap: 10px;
     padding: 8px 4px;
+  }
+  .ba-result .ba-info b {
+    font-size: 1.05rem;
   }
   .ba-art {
     width: 58px;

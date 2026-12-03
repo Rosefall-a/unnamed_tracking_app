@@ -327,30 +327,9 @@ async function onSaveEdit(id: string, form: EditForm) {
   await offerCompleted(id);
 }
 
-async function onBulkSetStatus(ids: string[], status: string) {
-  for (const id of ids) {
-    const show = findShow(id);
-    replaceShow(
-      await updateAnime(id, {
-        ...animeToInput(show),
-        status: status as AnimeStatus,
-      }),
-    );
-  }
-}
-async function onBulkFavorite(ids: string[]) {
-  for (const id of ids) {
-    const show = findShow(id);
-    replaceShow(
-      await updateAnime(id, { ...animeToInput(show), favorite: true }),
-    );
-  }
-}
-async function onBulkDelete(ids: string[]) {
-  for (const id of ids) {
-    await deleteAnime(id);
-  }
-  shows.value = shows.value.filter((s) => !ids.includes(s.id));
+async function removeTitle(id: string) {
+  await deleteAnime(id);
+  shows.value = shows.value.filter((t) => t.id !== id);
   refreshMeta();
 }
 
@@ -493,7 +472,7 @@ async function resultDetails(
 
 async function updateTitle(
   id: string,
-  change: { status?: string; score?: number | null },
+  change: { status?: string; score?: number | null; favorite?: boolean },
 ): Promise<void> {
   // read first: an update sends every field, so it has to start from the latest
   const current = await getAnime(id);
@@ -504,6 +483,7 @@ async function updateTitle(
         status: change.status as AnimeStatus,
       }),
       ...(change.score !== undefined && { ratingOverall: change.score }),
+      ...(change.favorite !== undefined && { favorite: change.favorite }),
     }),
   );
 }
@@ -530,16 +510,13 @@ function detailRoute(id: string): string {
     :browse="browse"
     :result-details="resultDetails"
     :update-title="updateTitle"
-    :remove-title="(id) => onBulkDelete([id])"
+    :remove-title="removeTitle"
     @filters-change="load"
     @load-more="loadMore"
     @toggle-favorite="onToggleFavorite"
     @advance-episode="onAdvanceEpisode"
     @save-note="onSaveNote"
     @save-edit="onSaveEdit"
-    @bulk-set-status="onBulkSetStatus"
-    @bulk-favorite="onBulkFavorite"
-    @bulk-delete="onBulkDelete"
   >
     <template #full-edit="{ id, close }">
       <AnimeFormModal

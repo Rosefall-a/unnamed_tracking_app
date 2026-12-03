@@ -7,6 +7,7 @@ import HeartIcon from "../HeartIcon.vue";
 import {
   ref,
   computed,
+  nextTick,
   reactive,
   watch,
   onMounted,
@@ -17,7 +18,11 @@ import CheckIcon from "../CheckIcon.vue";
 import MediaTopBar from "../MediaTopBar.vue";
 import QuickAddDialog from "./QuickAddDialog.vue";
 import BulkAddDialog from "./BulkAddDialog.vue";
+import RateManyDialog, { type RateItem } from "./RateManyDialog.vue";
+import ListPickerModal from "../ListPickerModal.vue";
 import AddButton from "../AddButton.vue";
+import { addToMediaList } from "../../services/mediaExtras";
+import { useConfirm } from "../../state/dialog";
 import { pendingCount, registerBulkAdd } from "../../state/bulkAdd";
 import type { OwnedTitle } from "../../utils/ownedTitles";
 import type { BrowseFilters, BrowsePage } from "../../services/browse";
@@ -152,8 +157,8 @@ const props = defineProps<{
     result: SearchResultVM,
     form: QuickAddForm,
   ) => Promise<CreatedTitle>;
-  // for Bulk add: what you have, more about a result, and changing or removing
-  // a title that may not be among the loaded ones
+  // for Bulk add and Select: what you have, more about a result, and changing or
+  // removing a title that may not be among the loaded ones
   owned: () => Promise<OwnedTitle[]>;
   browse: (
     filters: BrowseFilters,
@@ -162,7 +167,7 @@ const props = defineProps<{
   resultDetails: (result: SearchResultVM) => Promise<[string, string][]>;
   updateTitle: (
     id: string,
-    change: { status?: string; score?: number | null },
+    change: { status?: string; score?: number | null; favorite?: boolean },
   ) => Promise<void>;
   removeTitle: (id: string) => Promise<void>;
 }>();
@@ -172,9 +177,6 @@ const emit = defineEmits<{
   (e: "advance-episode", id: string): void;
   (e: "save-note", id: string, note: string | null): void;
   (e: "save-edit", id: string, form: EditForm): void;
-  (e: "bulk-set-status", ids: string[], status: string): void;
-  (e: "bulk-favorite", ids: string[]): void;
-  (e: "bulk-delete", ids: string[]): void;
   (e: "search", query: string): void;
   (
     e: "filters-change",
@@ -625,37 +627,210 @@ const bulkStatusValue = ref("");
 
 function toggleSelectMode() {
   selectMode.value = !selectMode.value;
-  if (!selectMode.value) selectedIds.value = new Set();
+  clearSelection();
 }
-function toggleSelectItem(id: string) {
+// as each was when ticked: a filter change can take it out of the loaded ones
+const selectedCards = new Map<string, LibraryCardVM>();
+function cardOf(id: string): LibraryCardVM | undefined {
+  return props.items.find((i) => i.id === id) ?? selectedCards.get(id);
+}
+let lastTicked: string | null = null;
+// the order the titles are in on screen, for a run of them with Shift
+const shownIds = () =>
+  layout.value === "board"
+    ? boardGroups.value.flatMap((g) => g.visibleItems.map((i) => i.id))
+    : filteredItems.value.map((i) => i.id);
+function select(ids: string[]) {
+  for (const id of ids) {
+    const card = cardOf(id);
+    if (card) selectedCards.set(id, card);
+  }
+  selectedIds.value = new Set([...selectedIds.value, ...ids]);
+  bulkNote.value = null;
+}
+function toggleSelectItem(id: string, run = false) {
+  const ids = run ? shownIds() : [];
+  const from = lastTicked === null ? -1 : ids.indexOf(lastTicked);
+  const to = ids.indexOf(id);
+  lastTicked = id;
+  if (from !== -1 && to !== -1) {
+    select(ids.slice(Math.min(from, to), Math.max(from, to) + 1));
+    return;
+  }
+  if (!selectedIds.value.has(id)) {
+    select([id]);
+    return;
+  }
   const next = new Set(selectedIds.value);
-  if (next.has(id)) next.delete(id);
-  else next.add(id);
+  next.delete(id);
   selectedIds.value = next;
+  bulkNote.value = null;
 }
 function clearSelection() {
   selectedIds.value = new Set();
-}
-function bulkApplyStatus() {
-  if (!bulkStatusValue.value) return;
-  emit(
-    "bulk-set-status",
-    [...selectedIds.value],
-    bucketToReal(bulkStatusValue.value),
-  );
-  bulkStatusValue.value = "";
-}
-function bulkFavorite() {
-  emit("bulk-favorite", [...selectedIds.value]);
-}
-function bulkDelete() {
-  emit("bulk-delete", [...selectedIds.value]);
-  selectedIds.value = new Set();
+  selectedCards.clear();
+  lastTicked = null;
+  bulkNote.value = null;
 }
 
-function handleCardClick(it: LibraryCardVM) {
+// Everything that fits the search and filters, also what has not been scrolled
+// to yet: those pages are read first.
+const selectingAll = ref(false);
+const selectAllCount = computed(() =>
+  props.items.length < props.total ? props.total : filteredItems.value.length,
+);
+async function selectAll() {
+  selectingAll.value = true;
+  try {
+    while (props.items.length < props.total) {
+      const before = props.items.length;
+      if (!props.loading) emit("load-more");
+      await nextTick();
+      while (props.loading) await new Promise((r) => setTimeout(r, 50));
+      if (!selectMode.value) return;
+      if (props.items.length <= before) break;
+    }
+    select(filteredItems.value.map((i) => i.id));
+    if (props.items.length < props.total)
+      bulkNote.value = {
+        text: "Not every title could be loaded, so only the loaded ones are selected.",
+        bad: true,
+      };
+  } finally {
+    selectingAll.value = false;
+  }
+}
+
+// ---- changing everything selected ----
+const bulkNote = ref<{ text: string; bad: boolean } | null>(null);
+const bulkBusy = ref("");
+const titles = (n: number) => (n === 1 ? "1 title" : `${n} titles`);
+// One title's failure does not stop the rest, and is told afterwards. The ones
+// that failed stay selected, so pressing the button again tries only those.
+async function runBulk(
+  doing: string,
+  done: string,
+  ids: string[],
+  one: (id: string) => Promise<void>,
+  atOnce = 2,
+) {
+  if (bulkBusy.value) return;
+  bulkNote.value = null;
+  const queue = [...ids];
+  const failed: string[] = [];
+  let reason = "";
+  let finished = 0;
+  bulkBusy.value = `${doing} 0 of ${ids.length}…`;
+  const work = async () => {
+    for (let id = queue.shift(); id; id = queue.shift()) {
+      try {
+        await one(id);
+      } catch (e) {
+        failed.push(id);
+        reason = e instanceof Error ? e.message : "";
+      }
+      finished++;
+      bulkBusy.value = `${doing} ${finished} of ${ids.length}…`;
+    }
+  };
+  await Promise.all(Array.from({ length: atOnce }, work));
+  bulkBusy.value = "";
+  if (failed.length) {
+    selectedIds.value = new Set(failed);
+    bulkNote.value = {
+      text: `${titles(failed.length)} of ${ids.length} failed and stayed selected. ${reason}`,
+      bad: true,
+    };
+  } else
+    bulkNote.value = { text: `${done} ${titles(ids.length)}.`, bad: false };
+}
+async function changeTitle(
+  id: string,
+  change: { status?: string; score?: number | null; favorite?: boolean },
+) {
+  await props.updateTitle(id, change);
+  const kept = selectedCards.get(id);
+  if (kept) selectedCards.set(id, { ...kept, ...change });
+}
+async function bulkApplyStatus() {
+  const bucket = bulkStatusValue.value;
+  bulkStatusValue.value = "";
+  if (!bucket) return;
+  const status = bucketToReal(bucket);
+  await runBulk("Changing", "Changed", [...selectedIds.value], (id) =>
+    changeTitle(id, { status }),
+  );
+}
+// when every one selected is a favorite already, the button takes them off
+const allFavorites = computed(() =>
+  [...selectedIds.value].every((id) => cardOf(id)?.favorite),
+);
+async function bulkFavorite() {
+  const favorite = !allFavorites.value;
+  const ids = [...selectedIds.value].filter(
+    (id) => cardOf(id)?.favorite !== favorite,
+  );
+  await runBulk(
+    "Saving",
+    favorite ? "Added to favorites:" : "Removed from favorites:",
+    ids,
+    (id) => changeTitle(id, { favorite }),
+  );
+}
+const confirm = useConfirm();
+async function bulkDelete() {
+  const ids = [...selectedIds.value];
+  const ok = await confirm({
+    title: "Remove from library",
+    message: `Remove ${titles(ids.length)} from your library? ${ids.length === 1 ? "It goes" : "They go"} to the trash, where you can restore ${ids.length === 1 ? "it" : "them"} from Settings.`,
+    confirmLabel: "Remove",
+    danger: true,
+  });
+  if (!ok) return;
+  await runBulk("Removing", "Moved to the trash:", ids, async (id) => {
+    await props.removeTitle(id);
+    selectedCards.delete(id);
+    const next = new Set(selectedIds.value);
+    next.delete(id);
+    selectedIds.value = next;
+  });
+}
+const rating = ref<RateItem[]>([]);
+function openRating() {
+  bulkNote.value = null;
+  rating.value = [...selectedIds.value]
+    .map(cardOf)
+    .filter((i): i is LibraryCardVM => !!i)
+    .map((i) => ({
+      id: i.id,
+      title: i.title,
+      year: i.releaseYear,
+      poster: i.poster,
+      score: i.score,
+    }));
+}
+function ratingDone(count: number) {
+  rating.value = [];
+  bulkNote.value = { text: `Rated ${titles(count)}.`, bad: false };
+}
+const pickingList = ref(false);
+async function addToList(list: { id: string; name: string }) {
+  pickingList.value = false;
+  // one at a time: each goes after the one before it
+  await runBulk(
+    "Adding",
+    `In "${list.name}" now:`,
+    [...selectedIds.value],
+    async (id) => {
+      await addToMediaList(list.id, props.kind, id);
+    },
+    1,
+  );
+}
+
+function handleCardClick(it: LibraryCardVM, e?: MouseEvent) {
   if (selectMode.value) {
-    toggleSelectItem(it.id);
+    toggleSelectItem(it.id, !!e?.shiftKey);
     return;
   }
   router.push(props.detailRoute(it.id));
@@ -1017,24 +1192,80 @@ defineExpose({ openQuickAdd });
         </div>
       </div>
 
-      <div v-if="selectedIds.size" class="bulk-bar">
+      <div v-if="selectMode" class="bulk-bar">
         <span class="count">{{ selectedIds.size }} selected</span>
-        <select v-model="bulkStatusValue" @change="bulkApplyStatus">
+        <button
+          type="button"
+          class="btn-outline"
+          :disabled="!!bulkBusy || selectingAll || !selectAllCount"
+          @click="selectAll"
+        >
+          {{ selectingAll ? "Loading…" : `Select all (${selectAllCount})` }}
+        </button>
+        <button
+          type="button"
+          class="btn-outline"
+          :disabled="!selectedIds.size || !!bulkBusy"
+          @click="clearSelection"
+        >
+          Clear
+        </button>
+        <select
+          v-model="bulkStatusValue"
+          aria-label="Set the status of the selected titles"
+          :disabled="!selectedIds.size || !!bulkBusy"
+          @change="bulkApplyStatus"
+        >
           <option value="">Set status to...</option>
           <option v-for="s in STATUSES" :key="s.key" :value="s.key">
             {{ s.label }}
           </option>
         </select>
-        <button type="button" class="btn-outline" @click="bulkFavorite">
-          Toggle Favorite
+        <button
+          type="button"
+          class="btn-outline"
+          :disabled="!selectedIds.size || !!bulkBusy"
+          @click="openRating"
+        >
+          Set ratings
+        </button>
+        <button
+          type="button"
+          class="btn-outline"
+          :disabled="!selectedIds.size || !!bulkBusy"
+          @click="bulkFavorite"
+        >
+          {{
+            selectedIds.size && allFavorites
+              ? "Remove from favorites"
+              : "Add to favorites"
+          }}
+        </button>
+        <button
+          type="button"
+          class="btn-outline"
+          :disabled="!selectedIds.size || !!bulkBusy"
+          @click="pickingList = true"
+        >
+          Add to list
         </button>
         <div class="spacer"></div>
-        <button type="button" class="btn-outline" @click="bulkDelete">
+        <button
+          type="button"
+          class="btn-outline"
+          :disabled="!selectedIds.size || !!bulkBusy"
+          @click="bulkDelete"
+        >
           Remove from library
         </button>
-        <button type="button" class="btn-outline" @click="clearSelection">
-          Clear
-        </button>
+        <p
+          v-if="bulkBusy || bulkNote"
+          class="bulk-note"
+          :class="{ bad: !bulkBusy && bulkNote?.bad }"
+          role="status"
+        >
+          {{ bulkBusy || bulkNote?.text }}
+        </p>
       </div>
 
       <div class="toolbar">
@@ -1299,7 +1530,10 @@ defineExpose({ openQuickAdd });
                 v-for="it in renderedItems"
                 :key="it.id"
                 class="list-row"
-                @click="handleCardClick(it)"
+                @click="handleCardClick(it, $event)"
+                @mousedown="
+                  selectMode && $event.shiftKey && $event.preventDefault()
+                "
               >
                 <div class="list-thumb-wrap">
                   <div class="list-thumb">
@@ -1315,7 +1549,7 @@ defineExpose({ openQuickAdd });
                     v-if="selectMode"
                     class="select-checkbox"
                     :class="{ checked: selectedIds.has(it.id) }"
-                    @click.stop="toggleSelectItem(it.id)"
+                    @click.stop="toggleSelectItem(it.id, $event.shiftKey)"
                   >
                     <CheckIcon v-if="selectedIds.has(it.id)" />
                   </div>
@@ -1451,7 +1685,10 @@ defineExpose({ openQuickAdd });
               v-for="it in renderedItems"
               :key="it.id"
               class="shelf-card"
-              @click="handleCardClick(it)"
+              @click="handleCardClick(it, $event)"
+              @mousedown="
+                selectMode && $event.shiftKey && $event.preventDefault()
+              "
               @mouseleave="blurOnLeave"
             >
               <div class="shelf-art-wrap">
@@ -1468,7 +1705,7 @@ defineExpose({ openQuickAdd });
                   v-if="selectMode"
                   class="select-checkbox"
                   :class="{ checked: selectedIds.has(it.id) }"
-                  @click.stop="toggleSelectItem(it.id)"
+                  @click.stop="toggleSelectItem(it.id, $event.shiftKey)"
                 >
                   <CheckIcon v-if="selectedIds.has(it.id)" />
                 </div>
@@ -1627,7 +1864,10 @@ defineExpose({ openQuickAdd });
                 v-for="it in group.visibleItems"
                 :key="it.id"
                 class="board-card"
-                @click="handleCardClick(it)"
+                @click="handleCardClick(it, $event)"
+                @mousedown="
+                  selectMode && $event.shiftKey && $event.preventDefault()
+                "
               >
                 <div class="board-art-wrap">
                   <div class="board-art">
@@ -1643,7 +1883,7 @@ defineExpose({ openQuickAdd });
                     v-if="selectMode"
                     class="select-checkbox"
                     :class="{ checked: selectedIds.has(it.id) }"
-                    @click.stop="toggleSelectItem(it.id)"
+                    @click.stop="toggleSelectItem(it.id, $event.shiftKey)"
                   >
                     <CheckIcon v-if="selectedIds.has(it.id)" />
                   </div>
@@ -1814,6 +2054,20 @@ defineExpose({ openQuickAdd });
     </div>
 
     <!-- before the edit windows, so they open on top of it -->
+    <RateManyDialog
+      v-if="rating.length"
+      :items="rating"
+      :save="(id, score) => changeTitle(id, { score })"
+      @close="rating = []"
+      @done="ratingDone"
+    />
+    <ListPickerModal
+      v-if="pickingList"
+      :count="selectedIds.size"
+      @close="pickingList = false"
+      @picked="addToList"
+    />
+
     <BulkAddDialog
       v-if="bulkAddOpen"
       :kind="kind"
@@ -2086,6 +2340,19 @@ defineExpose({ openQuickAdd });
   font-family: inherit;
   font-size: 0.82rem;
   cursor: pointer;
+}
+.bulk-bar button:disabled,
+.bulk-bar select:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.bulk-note {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 0.85rem;
+}
+.bulk-note.bad {
+  color: var(--ui-error);
 }
 .bulk-bar .spacer {
   flex: 1;
