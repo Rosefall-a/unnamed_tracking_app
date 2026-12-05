@@ -1690,28 +1690,29 @@ export async function patchGame(
   fields: {
     status?: GameStatus;
     platform?: string | null;
+    favorite?: boolean;
     ratingOverall?: number | null;
+    ratingStory?: number | null;
+    ratingGameplay?: number | null;
+    ratingSound?: number | null;
   },
 ): Promise<Game> {
   if (import.meta.env.VITE_USE_MOCK_DATA === "true") {
     const index = mockGames.findIndex((g) => g.id === id);
     if (index === -1) throw new Error(`Game ${id} not found`);
-    mockGames[index] = {
-      ...mockGames[index],
-      ...(fields.status !== undefined && { status: fields.status }),
-      ...(fields.platform !== undefined && { platform: fields.platform }),
-      ...(fields.ratingOverall !== undefined && {
-        ratingOverall: fields.ratingOverall,
-      }),
-    };
+    mockGames[index] = { ...mockGames[index], ...fields };
     return mockGames[index];
   }
-  const body: Record<string, unknown> = {};
-  if (fields.status !== undefined)
-    body.status = denormalizeStatus(fields.status);
-  if (fields.platform !== undefined) body.platform = fields.platform;
-  if (fields.ratingOverall !== undefined)
-    body.rating_overall = fields.ratingOverall;
+  // the ones not given are undefined, which JSON leaves out
+  const body = {
+    status: fields.status && denormalizeStatus(fields.status),
+    platform: fields.platform,
+    favorite: fields.favorite,
+    rating_overall: fields.ratingOverall,
+    rating_story: fields.ratingStory,
+    rating_gameplay: fields.ratingGameplay,
+    rating_soundtrack: fields.ratingSound,
+  };
   const response = await fetch(`/api/game/update/${id}`, {
     method: "PATCH",
     credentials: "include",

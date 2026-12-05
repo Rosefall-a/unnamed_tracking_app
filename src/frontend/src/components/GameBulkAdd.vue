@@ -14,23 +14,12 @@ import {
   type BrowsePage,
 } from "../services/browse";
 import type { OwnedTitle } from "../utils/ownedTitles";
-import type { GameStatus } from "../types/game";
+import { GAME_STATUSES } from "../utils/gameStatuses";
 
 defineProps<{ owned: () => Promise<OwnedTitle[]>; paused?: boolean }>();
 const emit = defineEmits<{ close: []; edit: [id: string] }>();
 
 type GameBulkResult = GameResult & BulkResult;
-
-const STATUSES: { key: GameStatus; label: string }[] = [
-  { key: "backlog", label: "Backlog" },
-  { key: "playing", label: "Playing" },
-  { key: "on hold", label: "On hold" },
-  { key: "beaten", label: "Beaten" },
-  { key: "played", label: "Played" },
-  { key: "dropped", label: "Dropped" },
-  { key: "mastered", label: "Mastered" },
-  { key: "wishlist", label: "Wishlist" },
-];
 
 async function search(query: string) {
   const { results, providerErrors } = await searchGamesToAdd(query);
@@ -97,7 +86,7 @@ async function details(r: GameBulkResult): Promise<[string, string][]> {
   <BulkAddDialog
     kind="game"
     noun="games"
-    :statuses="STATUSES"
+    :statuses="GAME_STATUSES"
     :default-status="preferences.add_status_game ?? 'backlog'"
     :search="search"
     :browse="browse"

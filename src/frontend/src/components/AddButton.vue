@@ -1,10 +1,10 @@
 <script setup lang="ts">
 // The Add button with a small arrow: the button adds one title as always, the
-// arrow holds Bulk add, so the page does not need another button for it.
+// arrow holds Bulk add and Edit all, so the page needs no more buttons for them.
 import { onBeforeUnmount, onMounted, ref } from "vue";
 
 defineProps<{ label: string; disabled?: boolean; pending?: number }>();
-const emit = defineEmits<{ add: []; bulk: [] }>();
+const emit = defineEmits<{ add: []; bulk: []; edit: [] }>();
 
 const open = ref(false);
 const root = ref<HTMLElement | null>(null);
@@ -16,6 +16,10 @@ onBeforeUnmount(() => document.removeEventListener("click", onDocumentClick));
 function pickBulk() {
   open.value = false;
   emit("bulk");
+}
+function pickEdit() {
+  open.value = false;
+  emit("edit");
 }
 </script>
 
@@ -55,6 +59,10 @@ function pickBulk() {
         <small>{{
           pending ? `Saving ${pending} now` : "Add many titles quickly"
         }}</small>
+      </button>
+      <button type="button" role="menuitem" @click="pickEdit">
+        <b>Edit all</b>
+        <small>Your whole library in one form</small>
       </button>
     </div>
   </div>
