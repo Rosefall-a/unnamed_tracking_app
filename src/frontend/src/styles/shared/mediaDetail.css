@@ -43,6 +43,14 @@
   gap: 4px;
 }
 
+/* two to a row on a phone, like the game page's facts, instead of one per line */
+@media (max-width: 640px) {
+  .meta-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 20px;
+  }
+}
+
 .meta-label {
   font-size: 0.68rem;
   text-transform: uppercase;

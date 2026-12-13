@@ -7,10 +7,13 @@
 import asyncio
 import logging
 import re
+import time
+from collections.abc import Callable
 from datetime import date
+from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -46,7 +49,16 @@ from src.database.models.media_extras import ActivityEventType
 from src.database.models.tv_show import TVEpisode, TVSeason, TVShow, TVShowStatus
 from src.database.models.user import User
 from src.database.session import get_db
-from src.features.episode_progress import apply_counter, finish_season, finish_seasons, counter_from_flags, materialize_progress
+from src.features.auto_dates import auto_fill_dates
+from src.features.episode_progress import (
+    aired_episodes,
+    apply_counter,
+    counter_from_flags,
+    finish_season,
+    finish_seasons,
+    fully_watched,
+    materialize_progress,
+)
 from src.features.metadata.locked_fields import apply_updates_with_locking, drop_nulls_for_required
 from src.features.tv_seasons import check_in_background, is_due
 from src.features.metadata.movies.tmdb import TMDBClient
@@ -329,10 +341,49 @@ async def get_show(
 _COMPLETED = {TVShowStatus.WATCHED, TVShowStatus.FAVORITE}
 
 
+def aired_counter(show: TVShow) -> Callable[[Any], int | None]:
+    """How many episodes of each season have aired, so finishing a show never
+    marks one that hasn't. Only the last season can be partway through airing."""
+    today, now = date.today(), int(time.time())
+    last = show.seasons[-1] if show.seasons else None
+
+    def count(season: Any) -> int | None:
+        upcoming = show.next_episode_number if season is last and show.is_airing else None
+        return aired_episodes(season, today, now, upcoming)
+
+    return count
+
+
+async def resume_after_watching(db: AsyncSession, user_id: UUID, show: TVShow) -> None:
+    """A Completed show you watch a new episode of is being watched again (a new
+    season came out), so it moves to Watching. Re-ticking an episode of a show
+    you have fully watched leaves it Completed. Dropped and the rest stay as they are."""
+    if show.status not in _COMPLETED or fully_watched(show.seasons):
+        return
+    if show.status == TVShowStatus.FAVORITE:
+        # the old Favorite status doubled as the heart, which must not be lost
+        show.favorite = True
+    previous = show.status
+    show.status = TVShowStatus.IN_PROGRESS
+    change = status_change_detail(previous, show.status)
+    if change:
+        await log_activity(
+            db,
+            user_id,
+            "tv",
+            show.id,
+            show.title,
+            ActivityEventType.STATUS_CHANGED,
+            date.today(),
+            detail=change,
+        )
+
+
 @router.patch("/update/{show_id}", response_model=TVShowRead)
 async def update_show(
     show_id: UUID,
     payload: TVShowUpdate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> TVShow:
@@ -363,7 +414,7 @@ async def update_show(
         # finished means every episode was watched, so the progress says 12/12
         if show.status in _COMPLETED and previous_status not in _COMPLETED:
             marked, _unknown = finish_seasons(
-                show.seasons, TVShowStatus.WATCHED, keep=(_COMPLETED)
+                show.seasons, TVShowStatus.WATCHED, keep=(_COMPLETED), aired=aired_counter(show)
             )
             if marked:
                 await log_activity(
@@ -376,6 +427,10 @@ async def update_show(
                     date.today(),
                     increment=marked,
                 )
+
+    await auto_fill_dates(
+        db, current_user.id, request, show, previous_status, sent=updates.keys()
+    )
 
     await db.commit()
     return await _get_show_or_404(show_id, db, current_user.id)
@@ -455,6 +510,7 @@ async def update_season(
     show_id: UUID,
     season_id: UUID,
     payload: SeasonUpdate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> TVShow:
@@ -471,7 +527,7 @@ async def update_season(
         and "episodes_watched" not in updates
         and season.status in _COMPLETED
         and old_status not in _COMPLETED
-        and finish_season(season)
+        and finish_season(season, aired_counter(show)(season))
     ):
         updates["episodes_watched"] = season.episodes_watched
 
@@ -491,6 +547,10 @@ async def update_season(
                 date.today(),
                 increment=new_counter - old_counter,
             )
+            await resume_after_watching(db, current_user.id, show)
+
+    if (season.episodes_watched or 0) > old_counter:
+        await auto_fill_dates(db, current_user.id, request, show, show.status, started=True)
 
     await db.commit()
     return await _get_show_or_404(show_id, db, current_user.id)
@@ -558,6 +618,9 @@ async def list_episodes(
             db.add(row)
             created.append(row)
         materialize_progress(season, created)
+        # TVmaze often gives a season no count; its episode list is the count
+        if season.episode_count is None and created:
+            season.episode_count = len(created)
         await db.commit()
 
     return await _get_show_or_404(show_id, db, current_user.id)
@@ -568,6 +631,7 @@ async def bulk_set_episodes_watched(
     show_id: UUID,
     season_id: UUID,
     payload: EpisodesBulkWatched,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> TVShow:
@@ -600,6 +664,9 @@ async def bulk_set_episodes_watched(
             date.today(),
             increment=newly_watched,
         )
+        await resume_after_watching(db, current_user.id, show)
+    if newly_watched:
+        await auto_fill_dates(db, current_user.id, request, show, show.status, started=True)
     await db.commit()
     return await _get_show_or_404(show_id, db, current_user.id)
 
@@ -610,6 +677,7 @@ async def update_episode(
     season_id: UUID,
     episode_id: UUID,
     payload: EpisodeUpdate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> TVShow:
@@ -639,6 +707,10 @@ async def update_episode(
             ActivityEventType.EPISODES_WATCHED,
             date.today(),
         )
+        await resume_after_watching(db, current_user.id, show)
+
+    if newly_watched:
+        await auto_fill_dates(db, current_user.id, request, show, show.status, started=True)
 
     await db.commit()
     return await _get_show_or_404(show_id, db, current_user.id)

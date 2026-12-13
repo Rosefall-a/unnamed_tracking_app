@@ -66,11 +66,16 @@ async def check_new_seasons(
         return 0
 
     # read from the database, not the (possibly stale) loaded collection
-    known = set(
-        (await db.execute(select(TVSeason.season_number).where(TVSeason.show_id == show.id)))
-        .scalars()
-        .all()
+    existing = (
+        (await db.execute(select(TVSeason).where(TVSeason.show_id == show.id))).scalars().all()
     )
+    known = {s.season_number for s in existing}
+    # fill in a count we never had (a show added by its total, or before the
+    # season was finished); a count already there is never changed
+    listed_counts = {s["season_number"]: s["episode_count"] for s in listed}
+    for season in existing:
+        if season.episode_count is None and listed_counts.get(season.season_number):
+            season.episode_count = listed_counts[season.season_number]
     fresh = new_seasons(known, listed)
     for entry in fresh:
         db.add(

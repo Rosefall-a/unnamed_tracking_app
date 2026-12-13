@@ -25,6 +25,7 @@ from src.database.models.movies import Movie, MovieStatus
 from src.database.models.tv_show import TVShowStatus
 from src.database.models.user import User
 from src.database.session import get_db
+from src.features.auto_dates import auto_fill_dates
 from src.features.episode_progress import finish_seasons
 from src.helpers.game_info_file import write_game_info
 
@@ -62,8 +63,17 @@ async def _finish_series(db: AsyncSession, show, media_type: str) -> tuple[int, 
     seasons could not be finished because nobody knows their episode count."""
     module = tv_routes if media_type == "tv" else anime_routes
     seasons = [await module._get_season_or_404(s.id, show.id, db) for s in list(show.seasons)]
-    status = TVShowStatus if media_type == "tv" else AnimeStatus
-    return finish_seasons(seasons, status.WATCHED, keep=(status.WATCHED, status.FAVORITE))
+    if media_type == "tv":
+        # only episodes that have aired; a season still to come stays unwatched
+        return finish_seasons(
+            seasons,
+            TVShowStatus.WATCHED,
+            keep=(TVShowStatus.WATCHED, TVShowStatus.FAVORITE),
+            aired=tv_routes.aired_counter(show),
+        )
+    return finish_seasons(
+        seasons, AnimeStatus.WATCHED, keep=(AnimeStatus.WATCHED, AnimeStatus.FAVORITE)
+    )
 
 
 @router.get("/last-touched")
@@ -115,6 +125,7 @@ async def log_action(
         )
     media = await _resolve_media(payload.media_type, payload.media_id, current_user.id, db)
     day = payload.event_date
+    previous_status = media.status
     event = ActivityEventType.FINISHED
     detail = payload.detail
     increment = 1
@@ -162,6 +173,18 @@ async def log_action(
             )
         if unknown and not detail:
             detail = f"{unknown} season{'' if unknown == 1 else 's'} with no episode count"
+
+    if not isinstance(media, Game):
+        await auto_fill_dates(
+            db,
+            current_user.id,
+            None,
+            media,
+            previous_status,
+            day=day,
+            started=payload.action == "episodes",
+            one_sitting=isinstance(media, Movie),
+        )
 
     await log_activity(
         db,

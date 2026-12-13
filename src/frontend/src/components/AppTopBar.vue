@@ -101,6 +101,12 @@ import AccountChip from "./AccountChip.vue";
   .topbar-left {
     margin-right: 96px;
   }
+  /* words-only tabs (Statistics, Notifications) can't shrink to icons, and
+     between the menu button and the account chip only two of them showed.
+     They get the full width on a row of their own instead. */
+  .topbar-left:not(:has(.seg-tab svg)) {
+    margin: 52px 0 0;
+  }
 }
 /* the narrowest phones: the active tab goes icon-only too (the page heading
    just below still names the section) */

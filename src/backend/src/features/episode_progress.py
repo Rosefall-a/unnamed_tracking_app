@@ -22,7 +22,8 @@ lowest-numbered unflagged episodes, the way progress is normally made.
   the lowest number up, and if it went down, the highest flags are cleared
   (`apply_counter`)"""
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from datetime import date
 from typing import Any
 
 
@@ -79,12 +80,38 @@ def apply_counter(season: Any, new_counter: int) -> None:
             flagged.remove(episode)
 
 
-def finish_season(season: Any) -> int | None:
-    """Every episode of a finished season counts as watched. Returns how many were
-    newly marked, or None when nobody knows how many episodes it has."""
-    total = season.episode_count
+def aired_episodes(
+    season: Any, today: date, now: int, next_number: int | None = None
+) -> int | None:
+    """How many of a season's episodes have aired, or None when that can't be told
+    (then the whole season is taken as aired, as before). From the episode rows'
+    own dates when any have one; otherwise a season that premieres later has none
+    aired, and the airing one stops before `next_number`, the episode still to come."""
+    rows = list(season.episodes)
+    if any(e.air_at or e.air_date for e in rows):
+        return sum(
+            1
+            for e in rows
+            if (e.air_at and e.air_at <= now)
+            or (not e.air_at and e.air_date and e.air_date <= today)
+        )
+    if season.air_date and season.air_date > today:
+        return 0
+    if next_number:
+        return max(0, next_number - 1)
+    return None
+
+
+def finish_season(season: Any, aired: int | None = None) -> int | None:
+    """Every episode of a finished season counts as watched, up to the ones that
+    have aired when that is known. Returns how many were newly marked, or None
+    when nobody knows how many episodes it has."""
+    # a season the provider gave no count for still has its listed episodes
+    total = season.episode_count or len(season.episodes)
     if not total:
         return None
+    if aired is not None:
+        total = min(total, aired)
     watched = season.episodes_watched or 0
     if watched >= total:
         return 0
@@ -94,19 +121,35 @@ def finish_season(season: Any) -> int | None:
 
 
 def finish_seasons(
-    seasons: Iterable[Any], finished: Any, keep: Iterable[Any] = ()
+    seasons: Iterable[Any],
+    finished: Any,
+    keep: Iterable[Any] = (),
+    aired: Callable[[Any], int | None] | None = None,
 ) -> tuple[int, int]:
     """Marks a whole show finished: every season's episodes, and each season's own
-    status unless it already says something in `keep` (Favorite). Returns how many
-    episodes were newly marked and how many seasons have no episode count."""
+    status unless it already says something in `keep` (Favorite). With `aired`,
+    only episodes that have aired are marked, and a season still to finish keeps
+    its status. Returns how many episodes were newly marked and how many seasons
+    have no episode count."""
     marked = unknown = 0
     kept = set(keep)
     for season in seasons:
-        newly = finish_season(season)
+        limit = aired(season) if aired else None
+        newly = finish_season(season, limit)
         if newly is None:
             unknown += 1
             continue
         marked += newly
+        if limit is not None and limit < (season.episode_count or len(season.episodes)):
+            continue
         if season.status not in kept:
             season.status = finished
     return marked, unknown
+
+
+def fully_watched(seasons: Iterable[Any]) -> bool:
+    """Every season watched to its known end (its count, or else its listed
+    episodes). A season of unknown length is never finished, so a show with one
+    is not either."""
+    totals = [(s.episode_count or len(s.episodes), s.episodes_watched or 0) for s in seasons]
+    return bool(totals) and all(total and watched >= total for total, watched in totals)

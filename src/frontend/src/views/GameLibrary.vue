@@ -9,6 +9,7 @@ import { useTabScroll } from "../utils/tabScroll";
 import { useTabTouchDrag } from "../utils/tabTouchDrag";
 import { useRoute, useRouter } from "vue-router";
 import { useWindowVirtualizer } from "@tanstack/vue-virtual";
+import { rememberedRowHeight, rememberRowHeight } from "../utils/gridRowMemory";
 import GameCard from "../components/GameCard.vue";
 import CheckIcon from "../components/CheckIcon.vue";
 import GameFormModal from "../components/GameFormModal.vue";
@@ -1721,6 +1722,12 @@ const MIN_CARD_WIDTH: Record<CardDensity, number> = {
   large: 260,
 };
 const GRID_GAP = 14;
+// the "/" shortcut only means something with a keyboard
+const searchPlaceholder = window.matchMedia("(pointer: coarse)").matches
+  ? "Search your library…"
+  : "Search your library… (/)";
+const PHONE_MAX_WIDTH = 720;
+const PHONE_CARD_WIDTH = 140;
 const contentEl = ref<HTMLElement | null>(null);
 const gridWidth = ref(document.documentElement.clientWidth - 72);
 let contentObserver: ResizeObserver | null = null;
@@ -1735,20 +1742,37 @@ onUnmounted(() => contentObserver?.disconnect());
 
 const CARD_COLUMNS = computed(() => {
   const min = MIN_CARD_WIDTH[cardDensity.value];
+  // a phone gets the Media shelf's phone width (140px) whatever the size, so
+  // it shows two covers across instead of one that fills the screen
+  const width = window.innerWidth <= PHONE_MAX_WIDTH ? PHONE_CARD_WIDTH : min;
   return Math.max(
     1,
-    Math.floor((gridWidth.value + GRID_GAP) / (min + GRID_GAP)),
+    Math.floor((gridWidth.value + GRID_GAP) / (width + GRID_GAP)),
   );
 });
 const cardRowCount = computed(() =>
   Math.ceil(filteredGames.value.length / CARD_COLUMNS.value),
 );
 const rankByGameId = computed(() => rankLibraryGames(games.value));
+const gridLayoutKey = computed(
+  () => `${cardDensity.value}:${CARD_COLUMNS.value}`,
+);
 const rowVirtualizer = useWindowVirtualizer(
   computed(() => ({
     count: cardRowCount.value,
-    estimateSize: () => 330,
+    estimateSize: () => rememberedRowHeight(gridLayoutKey.value) ?? 330,
     overscan: 3,
+    // A row that has just left the page can be measured as 0px tall. Taking
+    // that left the rows above with no height, so everything was drawn too
+    // high and lurched back when they were drawn again. Keep the real height.
+    measureElement: (el: Element) => {
+      const height = el.getBoundingClientRect().height;
+      if (height > 0) {
+        rememberRowHeight(gridLayoutKey.value, height);
+        return height;
+      }
+      return rememberedRowHeight(gridLayoutKey.value) ?? 330;
+    },
   })),
 );
 // The list sits below the header, toolbar and tabs, which the window
@@ -1922,7 +1946,7 @@ function cardsInRow(rowIndex: number): Game[] {
             v-model="searchQuery"
             type="text"
             class="search-input"
-            placeholder="Search your library… (/)"
+            :placeholder="searchPlaceholder"
             aria-label="Search games"
             @focus="showRecentSearches = true"
             @blur="
@@ -3816,10 +3840,6 @@ function cardsInRow(rowIndex: number): Game[] {
   color: var(--accent);
 }
 .list-row {
-  /* a row below the fold is not drawn until it is near, which keeps a long
-     list quick to open */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 76px;
   padding: 10px 16px;
   background: var(--surface);
   border: 1px solid var(--border-soft);

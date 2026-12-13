@@ -5,7 +5,7 @@ import re
 from datetime import date
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
 from sqlalchemy import and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,6 +31,7 @@ from src.database.models.media_extras import ActivityEventType
 from src.database.models.movies import Movie, MovieStatus
 from src.database.models.user import User
 from src.database.session import get_db
+from src.features.auto_dates import auto_fill_dates
 from src.features.metadata.locked_fields import apply_updates_with_locking
 from src.features.metadata.movies.fill_details import fill_empty_fields, same_movie
 from src.features.metadata.movies.search import search_movie_metadata
@@ -259,6 +260,7 @@ def _sync_watch_progress(movie: Movie, updates: dict) -> None:
 async def update_movie(
     movie_id: UUID,
     payload: MovieUpdate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Movie:
@@ -287,6 +289,10 @@ async def update_movie(
                 date.today(),
                 detail=change,
             )
+
+    await auto_fill_dates(
+        db, current_user.id, request, movie, previous_status, sent=updates.keys(), one_sitting=True
+    )
 
     await db.commit()
     await db.refresh(movie)

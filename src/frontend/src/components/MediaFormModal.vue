@@ -3,6 +3,7 @@
 // form: tabs inside one fixed height, a "Look up metadata" button on every tab, and
 // an Artwork tab. The three kinds share every field they have in common; the few
 // that belong to one kind (director, creators, AniList score) show only for it.
+import TodayDatesButton from "./TodayDatesButton.vue";
 import { computed, ref, watch } from "vue";
 import MediaFormShell from "./MediaFormShell.vue";
 import MediaLookupPanel from "./MediaLookupPanel.vue";
@@ -620,6 +621,10 @@ async function remove() {
             <span>Finished</span>
             <input v-model="fields.endDate" type="date" />
           </label>
+          <TodayDatesButton
+            v-model:start="fields.startDate"
+            v-model:end="fields.endDate"
+          />
           <label v-if="kind === 'movie'" class="mf-field">
             <span>Left off at</span>
             <input

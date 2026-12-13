@@ -62,6 +62,9 @@ DEFAULTS: dict[str, Any] = {
     "title_language": "english",
     "lists_default_sort": "custom",
     "stats_include_plan": True,
+    # fill an empty start date when you start something and an empty finish
+    # date when you finish it; off unless chosen, and never over a date you set
+    "auto_dates": False,
     "anilist_import_enabled": False,
     "anilist_import_username": "",
     "anilist_import_interval_minutes": 24 * 60,

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TodayDatesButton from "../TodayDatesButton.vue";
 import { getUi, hasUi, removeUi, setUi } from "../../state/uiState";
 import "../../styles/shared/sortHead.css";
 import { readSavedSort } from "../../utils/librarySort";
@@ -77,6 +78,8 @@ export interface LibraryCardVM {
   // here so the capability and layout are ready the moment that data
   // exists, matching the mockup exactly rather than dropping the feature.
   airing?: boolean;
+  // "New season" on a finished or paused show with a season you haven't started
+  seasonTag?: string | null;
   // The real sub-format (e.g. "TV", "Movie", "OVA") when the entity
   // carries one — currently only Anime does (from AniList/Jikan). Falls
   // back to the generic per-kind typeLabel below when absent.
@@ -1618,7 +1621,17 @@ defineExpose({ openQuickAdd });
                       · Priority {{ it.priority }}</template
                     >
                   </div>
-                  <div class="airing-tag" :class="{ invisible: !it.airing }">
+                  <div
+                    v-if="it.seasonTag && !it.airing"
+                    class="airing-tag season-tag"
+                  >
+                    {{ it.seasonTag }}
+                  </div>
+                  <div
+                    v-else
+                    class="airing-tag"
+                    :class="{ invisible: !it.airing }"
+                  >
                     <span class="dot"></span>Airing
                   </div>
                 </div>
@@ -1861,6 +1874,9 @@ defineExpose({ openQuickAdd });
                   <div v-if="it.airing" class="airing-tag">
                     <span class="dot"></span>Airing
                   </div>
+                  <div v-else-if="it.seasonTag" class="airing-tag season-tag">
+                    {{ it.seasonTag }}
+                  </div>
                 </div>
               </div>
             </div>
@@ -1985,6 +2001,9 @@ defineExpose({ openQuickAdd });
                   </div>
                   <div v-if="it.airing" class="airing-tag">
                     <span class="dot"></span>Airing
+                  </div>
+                  <div v-else-if="it.seasonTag" class="airing-tag season-tag">
+                    {{ it.seasonTag }}
                   </div>
                 </div>
                 <div class="board-footer-row">
@@ -2214,6 +2233,10 @@ defineExpose({ openQuickAdd });
           <span>Finished</span>
           <input v-model="editForm.endDate" type="date" />
         </label>
+        <TodayDatesButton
+          v-model:start="editForm.startDate"
+          v-model:end="editForm.endDate"
+        />
       </template>
     </QuickAddDialog>
 
@@ -2298,6 +2321,10 @@ defineExpose({ openQuickAdd });
           <span>End date</span>
           <input v-model="quickAddForm.endDate" type="date" />
         </label>
+        <TodayDatesButton
+          v-model:start="quickAddForm.startDate"
+          v-model:end="quickAddForm.endDate"
+        />
       </template>
     </QuickAddDialog>
   </div>
@@ -2769,6 +2796,9 @@ defineExpose({ openQuickAdd });
   margin-top: 3px;
   height: 14px;
 }
+.airing-tag.season-tag {
+  color: var(--accent);
+}
 .airing-tag.invisible {
   visibility: hidden;
 }
@@ -2952,9 +2982,6 @@ defineExpose({ openQuickAdd });
   gap: 8px;
 }
 .list-row {
-  /* a row below the fold is not drawn until it is near */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 76px;
   display: grid;
   grid-template-columns:
     76px minmax(180px, 1fr)
@@ -3629,16 +3656,48 @@ defineExpose({ openQuickAdd });
   .list-rows {
     min-width: 0;
   }
+  /* a phone row: the poster on the left, the title across the top, and
+     progress, score, rank and status on one line under it, instead of one
+     line each, which made every title a screen tall */
   .list-row {
-    grid-template-columns: 56px minmax(0, 1fr);
-    gap: 6px 12px;
-  }
-  .list-row > *:nth-child(n + 3) {
-    grid-column: 2;
-    justify-self: start;
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    align-content: center;
+    gap: 6px 10px;
+    min-height: 104px;
+    box-sizing: border-box;
+    padding: 10px 12px 10px 80px;
   }
   .list-thumb-wrap {
+    position: absolute;
+    left: 12px;
+    top: 10px;
     width: 56px;
+  }
+  .list-title-col {
+    flex: 1 1 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding-right: 104px;
+  }
+  .list-row .icon-cluster {
+    position: absolute;
+    top: 10px;
+    right: 12px;
+  }
+  .list-row .score-tag.empty,
+  .list-row .rank-cell:has(.rank-empty) {
+    display: none;
+  }
+  .list-row .status-cell,
+  .list-row .status-cell .pill {
+    width: auto;
+    min-width: 0;
+  }
+  .list-row .status-cell .pill {
+    padding: 4px 10px;
   }
   .list-thumb {
     width: 100%;
