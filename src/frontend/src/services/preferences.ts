@@ -42,6 +42,7 @@ export interface Preferences {
   lists_default_sort: "custom" | "name" | "count" | "recent";
   title_language: "english" | "romaji" | "native";
   stats_include_plan: boolean;
+  auto_dates: boolean;
   anilist_import_enabled: boolean;
   anilist_import_username: string;
   anilist_import_interval_minutes: number;
@@ -101,6 +102,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   lists_default_sort: "custom",
   title_language: "english",
   stats_include_plan: true,
+  auto_dates: false,
   anilist_import_enabled: false,
   anilist_import_username: "",
   anilist_import_interval_minutes: 1440,

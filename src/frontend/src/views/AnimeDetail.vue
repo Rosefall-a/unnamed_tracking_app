@@ -51,12 +51,18 @@ import {
 } from "../utils/mediaStatus";
 import { isFullyWatched } from "../utils/completion";
 import { formatAiringCountdown } from "../utils/countdown";
+import { newSeason, newSeasonLabel } from "../utils/newSeason";
 
 const route = useRoute();
 const router = useRouter();
 const showId = computed(() => route.params.id as string);
 
 const show = ref<Anime | null>(null);
+// A finished or paused anime with a season you haven't started, for the hero
+const seasonTag = computed(() => {
+  const found = show.value ? newSeason(show.value) : null;
+  return found ? newSeasonLabel(found) : null;
+});
 usePageTitle(() => show.value?.title);
 const loading = ref(true);
 const error = ref<string | null>(null);
@@ -963,6 +969,7 @@ async function onRatingChange(value: number | null) {
       :badges="[
         ...(firstAirYear ? [{ text: firstAirYear }] : []),
         ...(episodeRuntimeLabel ? [{ text: episodeRuntimeLabel }] : []),
+        ...(seasonTag ? [{ text: seasonTag, tone: 'good' as const }] : []),
         ...(formatBadge
           ? [{ text: formatBadge, tone: 'good' as const }]
           : show.seasons.length

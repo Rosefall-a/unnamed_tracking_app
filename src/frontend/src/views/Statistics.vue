@@ -311,8 +311,8 @@ const episodic = computed<EpisodicStats | null>(() => {
             <StatCard
               icon="flame"
               label="Current streak"
-              :value="`${stats.overview.activity.current_streak} days`"
-              :sub="`longest ${stats.overview.activity.longest_streak} days`"
+              :value="`${stats.overview.activity.current_streak} ${stats.overview.activity.current_streak === 1 ? 'day' : 'days'}`"
+              :sub="`longest ${stats.overview.activity.longest_streak} ${stats.overview.activity.longest_streak === 1 ? 'day' : 'days'}`"
             />
             <StatCard
               icon="calendar"

@@ -37,6 +37,7 @@ import BackButton from "../components/BackButton.vue";
 import { formatAiringCountdown } from "../utils/countdown";
 import { statusBucket, bucketToReal } from "../utils/mediaStatus";
 import { isFullyWatched } from "../utils/completion";
+import { newSeason, newSeasonLabel, stoppedAt } from "../utils/newSeason";
 
 const route = useRoute();
 const router = useRouter();
@@ -256,6 +257,36 @@ async function confirmMoveToCompleted(move: boolean) {
     if (show.value) show.value.status = previous;
   }
 }
+// A finished or paused show with a season you haven't started, for the hero
+const seasonTag = computed(() => {
+  const found = show.value ? newSeason(show.value) : null;
+  return found ? newSeasonLabel(found) : null;
+});
+// A dropped show remembers how far you got, and one click takes it up again
+const droppedAt = computed(() =>
+  show.value && statusBucket(show.value.status) === "dropped"
+    ? stoppedAt(show.value)
+    : null,
+);
+const pickingUp = ref(false);
+const pickUpError = ref<string | null>(null);
+async function pickBackUp() {
+  if (!show.value || pickingUp.value) return;
+  pickingUp.value = true;
+  pickUpError.value = null;
+  try {
+    show.value = await updateTVShow(show.value.id, {
+      ...tvShowToInput(show.value),
+      status: "in progress",
+    });
+  } catch (e) {
+    pickUpError.value =
+      e instanceof Error ? e.message : "Could not move it to Watching.";
+  } finally {
+    pickingUp.value = false;
+  }
+}
+
 // The one call every "just marked something watched" path makes: the
 // finished-it prompt outranks the started-it prompt when both apply.
 function afterMarkedWatched() {
@@ -639,6 +670,7 @@ async function onRatingChange(value: number | null) {
       :badges="[
         ...(firstAirYear ? [{ text: firstAirYear }] : []),
         ...(episodeRuntimeLabel ? [{ text: episodeRuntimeLabel }] : []),
+        ...(seasonTag ? [{ text: seasonTag, tone: 'good' as const }] : []),
         ...(show.seasons.length
           ? [
               {
@@ -653,6 +685,22 @@ async function onRatingChange(value: number | null) {
       @edit="showEditModal = true"
       @toggle-favorite="toggleFavorite"
     >
+      <template v-if="droppedAt" #below-badges>
+        <div class="pick-up">
+          <span>You stopped at {{ droppedAt }}</span>
+          <button
+            type="button"
+            class="ui-btn"
+            :disabled="pickingUp"
+            @click="pickBackUp"
+          >
+            {{ pickingUp ? "Moving…" : "Pick back up" }}
+          </button>
+          <span v-if="pickUpError" class="pick-up-error" role="alert">{{
+            pickUpError
+          }}</span>
+        </div>
+      </template>
     </MediaDetailHero>
 
     <MediaDetailTabs :tabs="TABS" :active="activeTab" @select="setTab" />
@@ -978,5 +1026,17 @@ async function onRatingChange(value: number | null) {
 
 .poster-card-sm:hover .poster-card-sm-art {
   border-color: color-mix(in srgb, var(--ui-accent) 50%, transparent);
+}
+.pick-up {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: -6px 0 16px;
+  color: var(--ui-dim);
+  font-size: 0.85rem;
+}
+.pick-up-error {
+  color: var(--ui-danger);
 }
 </style>

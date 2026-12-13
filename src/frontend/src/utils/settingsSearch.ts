@@ -179,6 +179,12 @@ const RAW: Raw[] = [
     "adding",
     "add to library default status starts wishlist backlog playing plan to watch completed new game movie show anime",
   ],
+  [
+    "Dates",
+    "library",
+    "adding",
+    "automatic dates auto start finish date today started finished",
+  ],
   ["Possible duplicates", "library", "tidy", "duplicate games merge reviewed"],
   [
     "Shared folders",

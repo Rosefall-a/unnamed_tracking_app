@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { newSeason, newSeasonLabel } from "../utils/newSeason";
 import { mediaPriority } from "../utils/priority";
 import { ref, computed, onMounted } from "vue";
 import { useKeptAlive } from "../utils/useKeptAlive";
@@ -86,6 +87,10 @@ function toVM(show: TVShow): LibraryCardVM {
     total,
     progressLabel: total !== null ? `${watched}/${total}` : `${watched}/–`,
     canAdvance: !!currentSeason(show),
+    seasonTag: (() => {
+      const found = newSeason(show);
+      return found ? newSeasonLabel(found) : null;
+    })(),
     releaseYear: show.firstAirDate ? show.firstAirDate.slice(0, 4) : null,
     addedAt: Date.parse(show.createdAt) || null,
     startDate: show.startDate,

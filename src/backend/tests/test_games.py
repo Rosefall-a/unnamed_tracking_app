@@ -185,14 +185,22 @@ async def test_saving_a_left_off_point_starts_a_movie_and_finishing_clears_it(sc
 
     async with SessionLocal() as db:
         started = await movies.update_movie(
-            movie_id, MovieUpdate(progress_minutes=47), db, scratch_user
+            movie_id,
+            MovieUpdate(progress_minutes=47),
+            request=None,
+            db=db,
+            current_user=scratch_user,
         )
         assert started.status == MovieStatus.IN_PROGRESS
         assert started.progress_minutes == 47
 
     async with SessionLocal() as db:
         finished = await movies.update_movie(
-            movie_id, MovieUpdate(status=MovieStatus.WATCHED), db, scratch_user
+            movie_id,
+            MovieUpdate(status=MovieStatus.WATCHED),
+            request=None,
+            db=db,
+            current_user=scratch_user,
         )
         assert finished.status == MovieStatus.WATCHED
         assert finished.progress_minutes is None

@@ -6,6 +6,7 @@ import { ref } from "vue";
 import SettingsCard from "./SettingsCard.vue";
 import SettingsRow from "./SettingsRow.vue";
 import MultiSegment from "./MultiSegment.vue";
+import SettingsSwitch from "./SettingsSwitch.vue";
 import { queuePreferences } from "../../services/preferences";
 import type { Preferences } from "../../services/preferences";
 import { preferences } from "../../state/preferences";
@@ -44,8 +45,9 @@ const error = ref<string | null>(null);
 const saved = ref("");
 // only the newest save's answer is applied, so quick changes never undo each other
 let seq = 0;
-type ChangeKey = AddKey | "library_statuses_game" | "library_statuses_media";
-async function change(key: ChangeKey, value: string | string[]) {
+type ChangeKey =
+  AddKey | "library_statuses_game" | "library_statuses_media" | "auto_dates";
+async function change(key: ChangeKey, value: string | string[] | boolean) {
   const mine = ++seq;
   const before = preferences.value;
   preferences.value = { ...before, [key]: value } as Preferences;
@@ -105,5 +107,21 @@ async function change(key: ChangeKey, value: string | string[]) {
       </select>
     </SettingsRow>
     <p v-if="error" class="st-error">{{ error }}</p>
+  </SettingsCard>
+
+  <SettingsCard
+    title="Dates"
+    description="Every date box has a Today button. These fill dates in for you as well."
+  >
+    <SettingsRow
+      label="Automatic dates"
+      hint="Starting a movie, show or anime, or watching its first episode, fills an empty start date. Finishing it fills an empty finish date. A date you already set is never changed."
+    >
+      <SettingsSwitch
+        :model-value="preferences.auto_dates"
+        label="Automatic dates"
+        @update:model-value="change('auto_dates', $event)"
+      />
+    </SettingsRow>
   </SettingsCard>
 </template>

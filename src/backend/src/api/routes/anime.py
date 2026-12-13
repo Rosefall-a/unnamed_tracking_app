@@ -12,7 +12,7 @@ from datetime import date
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -45,6 +45,7 @@ from src.core.app_integrations import get_or_create_app_integration_settings
 from src.core.auth import get_current_user
 from src.core.integrations import resolve_integrations
 from src.core.titles import apply_alt_titles
+from src.features.auto_dates import auto_fill_dates
 from src.features.metadata.anime.alt_titles import fill_missing_titles
 from src.database.models.anime import Anime, AnimeEpisode, AnimeSeason, AnimeStatus
 from src.database.models.media_extras import ActivityEventType
@@ -501,6 +502,7 @@ _COMPLETED = {AnimeStatus.WATCHED, AnimeStatus.FAVORITE}
 async def update_anime(
     show_id: UUID,
     payload: AnimeUpdate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Anime:
@@ -544,6 +546,8 @@ async def update_anime(
                     date.today(),
                     increment=marked,
                 )
+
+    await auto_fill_dates(db, current_user.id, request, show, previous_status, sent=updates.keys())
 
     await db.commit()
     return await _get_show_or_404(show_id, db, current_user.id)
@@ -623,6 +627,7 @@ async def update_season(
     show_id: UUID,
     season_id: UUID,
     payload: SeasonUpdate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Anime:
@@ -659,6 +664,9 @@ async def update_season(
                 date.today(),
                 increment=new_counter - old_counter,
             )
+
+    if (season.episodes_watched or 0) > old_counter:
+        await auto_fill_dates(db, current_user.id, request, show, show.status, started=True)
 
     await db.commit()
     return await _get_show_or_404(show_id, db, current_user.id)
@@ -763,6 +771,7 @@ async def bulk_set_episodes_watched(
     show_id: UUID,
     season_id: UUID,
     payload: EpisodesBulkWatched,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Anime:
@@ -798,6 +807,8 @@ async def bulk_set_episodes_watched(
             date.today(),
             increment=newly_watched,
         )
+    if newly_watched:
+        await auto_fill_dates(db, current_user.id, request, show, show.status, started=True)
     await db.commit()
     return await _get_show_or_404(show_id, db, current_user.id)
 
@@ -808,6 +819,7 @@ async def update_episode(
     season_id: UUID,
     episode_id: UUID,
     payload: EpisodeUpdate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Anime:
@@ -837,6 +849,8 @@ async def update_episode(
             ActivityEventType.EPISODES_WATCHED,
             date.today(),
         )
+    if newly_watched:
+        await auto_fill_dates(db, current_user.id, request, show, show.status, started=True)
 
     await db.commit()
     return await _get_show_or_404(show_id, db, current_user.id)

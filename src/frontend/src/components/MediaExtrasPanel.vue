@@ -4,6 +4,7 @@
 // and the favorite heart — one component instead of tripling this UI.
 // The airing countdown lives on the Episodes tab instead (see
 // utils/countdown.ts), not here.
+import { toLocalDateInput } from "../utils/dates";
 import { ref, computed, onMounted, onBeforeUnmount } from "vue";
 import { useRouter } from "vue-router";
 import { useConfirm } from "../state/dialog";
@@ -65,7 +66,7 @@ function goToLists() {
 const rewatches = ref<Rewatch[]>([]);
 const rewatchesError = ref<string | null>(null);
 const showRewatchPopover = ref(false);
-const logDate = ref(new Date().toISOString().slice(0, 10));
+const logDate = ref(toLocalDateInput(new Date()));
 const logNote = ref("");
 const logging = ref(false);
 
@@ -105,7 +106,7 @@ async function submitRewatch() {
       b.finishedOn.localeCompare(a.finishedOn),
     );
     logNote.value = "";
-    logDate.value = new Date().toISOString().slice(0, 10);
+    logDate.value = toLocalDateInput(new Date());
   } catch (e) {
     rewatchesError.value =
       e instanceof Error ? e.message : "Could not log rewatch.";

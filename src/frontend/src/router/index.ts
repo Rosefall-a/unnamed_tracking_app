@@ -23,11 +23,27 @@ declare module "vue-router" {
   }
 }
 
+// Back and Forward land where you were, but a page that loads its list
+// first draws short ("Loading…"), and scrolling it then stops short of the
+// spot. So wait, up to a few seconds, until it is tall enough to reach it.
+function whenTallEnough(top: number): Promise<void> {
+  const started = Date.now();
+  return new Promise((resolve) => {
+    const check = () => {
+      const reachable =
+        document.documentElement.scrollHeight - window.innerHeight >= top;
+      if (reachable || Date.now() - started > 3000) resolve();
+      else setTimeout(check, 50);
+    };
+    check();
+  });
+}
+
 const router = createRouter({
   history: createWebHistory(),
   scrollBehavior(to, from, savedPosition) {
-    if (to.path === "/games") return { top: 0 };
-    if (savedPosition) return savedPosition;
+    if (savedPosition)
+      return whenTallEnough(savedPosition.top ?? 0).then(() => savedPosition);
     if (to.name === "settings") {
       // switching sections: Settings scrolls the section into view itself,
       // and going back to the top here undid that

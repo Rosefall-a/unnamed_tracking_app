@@ -5,6 +5,7 @@ import "./style.css";
 import "./styles/ui.css";
 import "./styles/nav.css";
 import { applyThemeColors, readCachedThemeColors } from "./state/themeColors";
+import { installLocalDateHeader } from "./utils/localDate";
 
 document.documentElement.classList.toggle(
   "compact",
@@ -17,5 +18,7 @@ document.documentElement.classList.toggle(
 
 // the colours someone has changed, before anything is drawn
 applyThemeColors(readCachedThemeColors());
+
+installLocalDateHeader();
 
 createApp(App).use(router).mount("#app");
